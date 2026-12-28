@@ -10,11 +10,12 @@ def epub():
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/b.opf"/></rootfiles></container>')
+        z.writestr("OPS/s.css", "body{margin:0} h1{text-align:center;position:fixed} p.first{text-indent:40px;background:url(https://evil.example/x)}")
         z.writestr("OPS/b.opf", '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="n" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="c"/></spine></package>')
         z.writestr("OPS/nav.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="a.xhtml">The Harbour</a></li><li><a href="c.xhtml">The Lighthouse</a></li></ol></nav></body></html>')
         for name, title, word in (("a", "The Harbour", "tide"), ("c", "The Lighthouse", "lantern")):
             body = "".join(f"<p>Paragraph {i}. The {word} moved slowly across the water while the town slept and the gulls waited for morning.</p>" for i in range(60))
-            z.writestr(f"OPS/{name}.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>{title}</h1><script>window.pwned=1</script><img src="x.png" onerror="window.pwned=2"/>{body}</body></html>')
+            z.writestr(f"OPS/{name}.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="s.css"/></head><body><h1>{title}</h1><p class="first">Opening.</p><script>window.pwned=1</script><img src="x.png" onerror="window.pwned=2"/>{body}</body></html>')
     return b.getvalue()
 
 def gut(i, title, author, copyright=False):
@@ -61,7 +62,9 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(ORIGIN + "/index.html")
     page.wait_for_selector("text=Moby Dick"); page.wait_for_timeout(500)
-    page.screenshot(path=SHOTS / "home.png")
+    page.wait_for_selector(".feature"); page.wait_for_timeout(900); page.screenshot(path=SHOTS / "home.png")
+    page.evaluate("scrollTo(0, 420)"); page.wait_for_timeout(900); page.screenshot(path=SHOTS / "home2.png")
+    check("scrolling drives the spotlight", float(page.evaluate("getComputedStyle(document.querySelector('.spotlight')).getPropertyValue('--p')")) > .9); page.evaluate("scrollTo(0, 0)")
     check("no stray text on home", not page.evaluate(JUNK))
 
     rules = page.evaluate("""() => {
@@ -82,6 +85,8 @@ with sync_playwright() as p:
     check("one failing catalog is reported, others still show", page.is_visible("text=Google Books: Catalog is rate limiting"))
     page.click(".grid >> text=Metamorphosis"); page.wait_for_selector("text=no download is offered")
     check("copyrighted book has no download button", page.locator("#sheet button:has-text('Download')").count() == 0)
+    page.click("#sheet >> text=Collections"); page.fill("#dialog input", "Night reads"); page.click("#dialog .primary"); page.wait_for_selector("text=In: Night reads")
+    check("collection uses the in-app dialog", not page.locator("#dialog").count())
     page.click("#sheet .close")
     page.click(".grid >> text=Frankenstein"); page.click("#sheet button:has-text('Download EPUB')")
     page.wait_for_selector("#sheet >> text=Read now"); page.screenshot(path=SHOTS / "detail.png")
@@ -90,6 +95,8 @@ with sync_playwright() as p:
     check("no stray null or object text on book page", not page.evaluate(JUNK))
     page.click("#sheet >> text=Read now"); page.wait_for_selector("#content >> text=Paragraph 0.")
     check("EPUB renders", page.is_visible("#content h1:has-text('The Harbour')"))
+    st = page.evaluate("(() => [getComputedStyle(document.querySelector('#content h1')).textAlign, getComputedStyle(document.querySelector('#content p.first')).textIndent, getComputedStyle(document.querySelector('#content h1')).position, document.querySelector('#reader style').textContent.includes('evil')])()")
+    check(f"original book styling kept, unsafe parts dropped {st}", st == ["center", "40px", "static", False])
     check("book scripts are stripped", page.evaluate("window.pwned === undefined"))
     page.screenshot(path=SHOTS / "reader.png")
     page.click("[aria-label=Contents]"); page.click("#panel >> text=The Lighthouse"); page.wait_for_selector("#content h1:has-text('The Lighthouse')")
@@ -125,7 +132,7 @@ with sync_playwright() as p:
 
     page.click("#tabs >> text=Downloads"); page.wait_for_selector("text=On this device")
     check("no stray text on downloads", not page.evaluate(JUNK))
-    page.on("dialog", lambda d: d.accept()); page.click("button:has-text('Remove')"); page.wait_for_selector("text=Nothing downloaded yet")
+    page.click("button:has-text('Remove')"); page.click("#dialog >> button:has-text('Remove')"); page.wait_for_selector("text=Nothing downloaded yet")
     check("removing a copy keeps library metadata", page.evaluate("Store.get('books','gut-84').then(b => !!b && b.progress > 0)"))
     restored = page.evaluate("Store.backup().then(async j => { await Store.clear('books'); await Store.restore(j); return (await Store.get('books','gut-84')).position.ch })")
     check("backup and restore", restored == 1)

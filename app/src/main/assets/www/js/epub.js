@@ -36,6 +36,51 @@ const Epub = (() => {
   const OK = new Set('p div span h1 h2 h3 h4 h5 h6 em i strong b u s sub sup small big blockquote pre code br hr ul ol li dl dt dd table thead tbody tr td th caption figure figcaption img a section article aside header footer nav cite q abbr'.split(' '));
   const DROP = new Set('script style head title iframe object embed form input button textarea select link meta video audio'.split(' '));
 
+  // Only layout and type survive: no remote loads, imports or overlays.
+  function safeStyle(style) {
+    for (const p of [...style]) if (/url\(|expression|image-set/i.test(style.getPropertyValue(p)) || p === 'position' || p === 'z-index') style.removeProperty(p);
+    return style.cssText;
+  }
+  function scopeRules(rules) {
+    let out = '';
+    for (const r of rules) {
+      if (r instanceof CSSStyleRule) {
+        const sel = r.selectorText.split(/,(?![^(]*\))/).map(s => {
+          s = s.trim().replace(/^(html|body|:root)\b[^\s>+~]*(\s+body\b[^\s>+~]*)?/i, '');
+          return '#content' + (s && !/^[\s>+~]/.test(s) ? ' ' : '') + s;
+        }).join(',');
+        out += `${sel}{${safeStyle(r.style)}}`;
+      } else if (r instanceof CSSMediaRule) out += `@media ${r.conditionText}{${scopeRules(r.cssRules)}}`;
+    }
+    return out;
+  }
+  async function bookCss(doc, chapterPath, zip, urls) {
+    let out = '';
+    const sources = [];
+    for (const el of [...tags(doc, 'link'), ...tags(doc, 'style')]) {
+      if (el.localName === 'style') sources.push([el.textContent, chapterPath]);
+      else if (/stylesheet/i.test(el.getAttribute('rel') || '')) {
+        const path = resolve(chapterPath, el.getAttribute('href') || '');
+        if (zip.has(path)) sources.push([await zip.text(path), path]);
+      }
+    }
+    for (const [text, base] of sources) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(text);
+      out += scopeRules(sheet.cssRules);
+      // Embedded fonts are loaded from the book itself.
+      for (const face of text.match(/@font-face\s*{[^}]*}/g) || []) {
+        const family = /font-family\s*:\s*["']?([\w -]+)/.exec(face)?.[1], src = /url\(["']?([^"')]+)/.exec(face)?.[1];
+        const path = src && !/^[a-z]+:/i.test(src) && resolve(base, src);
+        if (!family || !path || !zip.has(path)) continue;
+        const url = URL.createObjectURL(new Blob([await zip.bytes(path)])); urls.push(url);
+        const weight = /font-weight\s*:\s*(\w+)/.exec(face)?.[1] || 'normal', slant = /font-style\s*:\s*(\w+)/.exec(face)?.[1] || 'normal';
+        out += `@font-face{font-family:"${family.trim()}";font-weight:${weight};font-style:${slant};src:url(${url})}`;
+      }
+    }
+    return out;
+  }
+
   function clean(node, chapterPath, images) {
     if (node.nodeType === 3) return document.createTextNode(node.nodeValue);
     if (node.nodeType !== 1) return null;
@@ -43,7 +88,9 @@ const Epub = (() => {
     if (DROP.has(tag)) return null;
     if (tag === 'image') tag = 'img'; // SVG cover pages
     const el = document.createElement(OK.has(tag) ? tag : 'span');
-    if (node.id) el.dataset.anchor = node.id;
+    if (node.id) { el.dataset.anchor = node.id; el.id = 'b-' + node.id; }
+    if (node.getAttribute('class')) el.className = node.getAttribute('class');
+    if (node.getAttribute('style')) { const probe = document.createElement('i').style; probe.cssText = node.getAttribute('style'); el.style.cssText = safeStyle(probe); }
     if (tag === 'img') {
       const src = node.getAttribute('src') || node.getAttribute('href') || node.getAttribute('xlink:href');
       if (src && !/^[a-z]+:/i.test(src)) images.push([el, resolve(chapterPath, src)]);
@@ -103,6 +150,7 @@ const Epub = (() => {
         let d = new DOMParser().parseFromString(src, 'application/xhtml+xml');
         if (d.getElementsByTagName('parsererror').length) d = new DOMParser().parseFromString(src, 'text/html');
         const root = document.createElement('div'), images = [];
+        const css = withImages ? await bookCss(d, spine[i].path, zip, urls) : '';
         const body = tags(d, 'body')[0] || d.documentElement;
         for (const k of body.childNodes) { const c = clean(k, spine[i].path, images); if (c) root.append(c); }
         if (withImages) for (const [el, path] of images) {
@@ -111,6 +159,7 @@ const Epub = (() => {
           const u = URL.createObjectURL(new Blob([await zip.bytes(path)], { type }));
           urls.push(u); el.src = u;
         }
+        root.bookCss = css;
         return root;
       },
       close() { urls.forEach(URL.revokeObjectURL); }

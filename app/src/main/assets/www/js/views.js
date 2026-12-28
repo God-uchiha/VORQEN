@@ -12,7 +12,7 @@ const App = (() => {
     fallback.style.setProperty('--hue', [...b.title].reduce((a, c) => a + c.charCodeAt(0), 0) % 360);
     return h('div', { class: 'cover' }, fallback, b.cover && h('img', { src: b.cover, alt: '', loading: 'lazy', onerror: e => e.target.remove() }));
   }
-  const card = b => h('button', { class: 'card', onclick: () => detail(b) }, cover(b), h('span', { class: 't' }, b.title), h('span', { class: 'a' }, author(b)),
+  const card = b => h('button', { class: 'card', onclick: () => detail(b) }, cover(b), (b.file || b.access === 'public-domain') && h('span', { class: 'free' }, 'Free'), h('span', { class: 't' }, b.title), h('span', { class: 'a' }, author(b)),
     b.progress > 0 && h('progress', { value: b.progress, max: 1 }));
   const grid = books => h('div', { class: 'grid' }, books.map(card));
   const empty = (title, text, action) => h('div', { class: 'empty' }, h('div', { class: 'mark' }, '❦'), h('h3', {}, title), h('p', {}, text), action);
@@ -23,9 +23,22 @@ const App = (() => {
     const el = h('section', {}, h('h2', {}, title), note && h('p', { class: 'muted' }, note), row);
     const run = () => load().then(books => {
       if (!books.length) return el.remove();
-      row.replaceChildren(...books.map(card));
+      row.replaceChildren(...books.map(card)); Motion.scan(el);
     }).catch(e => row.replaceChildren(h('div', { class: 'error' }, e.message, h('button', { onclick: run }, 'Retry'))));
     run();
+    return el;
+  }
+
+  // Large featured book that drifts and fades as you scroll.
+  function spotlight(load) {
+    const el = h('div', { class: 'spotlight', hidden: true });
+    load().then(list => {
+      const b = list[new Date().getDate() % list.length];
+      if (!b) return;
+      el.append(h('div', { class: 'glow', style: b.cover ? `background-image:url("${encodeURI(b.cover)}")` : '' }),
+        h('button', { class: 'feature', onclick: () => detail(b) }, cover(b), h('div', {}, h('small', {}, 'Tonight\'s feature'), h('h2', {}, b.title), h('span', {}, author(b)))));
+      el.hidden = false; Motion.scan(el.parentNode);
+    }).catch(() => el.remove());
     return el;
   }
 
@@ -42,6 +55,7 @@ const App = (() => {
     const trending = () => trend || (trend = Catalog.trending());
     fill(view, 
       h('header', { class: 'masthead' }, h('small', {}, 'Folio'), h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}${name ? ', ' + name : ''}`)),
+      spotlight(async () => (await Catalog.gutendex({ ids: PICKS })).books),
       reading.length ? h('section', {}, h('h2', {}, 'Continue reading'), reading.slice(0, 3).map(b => h('button', { class: 'continue', onclick: () => Reader.open(b.id) }, cover(b),
         h('div', {}, h('b', {}, b.title), h('span', {}, author(b)), h('progress', { value: b.progress || 0, max: 1 }), h('small', {}, Math.round((b.progress || 0) * 100) + '% read'))))) : null,
       shelf('Trending worldwide', () => trending(), 'Today on Open Library'),
@@ -87,6 +101,7 @@ const App = (() => {
       if (mine !== gen) return;
       status.replaceChildren(...r.errors.map(e => h('div', { class: 'error' }, e, h('button', { onclick: run }, 'Retry'))));
       all.append(...r.books.filter(b => !seen.has(b.id) && seen.add(b.id)).map(card));
+      Motion.scan(view);
       more.hidden = !r.more; more.disabled = false;
       if (!seen.size && !r.errors.length) status.replaceChildren(empty('No matches', 'Try fewer filters or a different spelling.'));
     }
@@ -105,7 +120,12 @@ const App = (() => {
       const dl = downloads().find(d => d.key === book.id);
       const actions = h('div', { class: 'actions' });
       if (dl?.status === 'done' || (saved?.ext && !native())) actions.append(h('button', { class: 'primary', onclick: () => { closeSheet(); Reader.open(book.id); } }, saved?.progress ? 'Continue reading' : 'Read now'));
-      else if (dl && dl.status !== 'failed') actions.append(h('button', { class: 'primary', disabled: true }, 'Downloading…'));
+      else if (dl && dl.status !== 'failed') {
+        const pct = dl.total > 0 ? Math.round(dl.bytes / dl.total * 100) : null;
+        actions.append(h('div', { class: 'progress-box' }, h('b', {}, dl.status === 'paused' ? dl.reason : pct == null ? 'Downloading…' : `Downloading… ${pct}%`), h('progress', pct == null ? {} : { value: pct, max: 100 })));
+        clearTimeout(sheet._poll);
+        sheet._poll = setTimeout(() => { if (!sheet.hidden && sheet.dataset.id === book.id) paint(); }, 800);
+      }
       else if (book.file) actions.append(h('button', { class: 'primary', onclick: () => download(book).then(() => paint()) }, `Download ${book.file.ext.toUpperCase()}${book.file.size ? ' · ' + fmtBytes(book.file.size) : ''}`));
       else if (loading) actions.append(h('button', { class: 'primary', disabled: true }, 'Checking availability…'));
       if (book.access === 'borrow') actions.append(h('button', { onclick: () => openUrl(book.page) }, 'Borrow on Open Library'));
@@ -116,7 +136,8 @@ const App = (() => {
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, later: !s.later }); paint(); } }, saved?.later ? '★ Saved' : '☆ Save for later'),
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, finished: !s.finished }); paint(); } }, saved?.finished ? '✓ Completed' : 'Mark completed'),
         h('button', { onclick: async () => {
-          const name = prompt('Collection name', saved?.collections?.[0] || '')?.trim();
+          const existing = [...new Set((await Store.all('books')).flatMap(b => b.collections || []))].sort();
+          const name = await ask('Add to a collection', { input: 'New or existing name', ok: 'Save', choices: existing, text: 'Choosing a collection this book is already in removes it.' });
           if (!name) return;
           const s = await Store.upsertBook(book);
           const cols = s.collections.includes(name) ? s.collections.filter(c => c !== name) : [...s.collections, name];
@@ -124,7 +145,7 @@ const App = (() => {
         } }, 'Collections…'));
       const why = { restricted: 'This edition is in copyright or its status is unknown, so no download is offered.', catalog: 'No legally downloadable copy was found. You can look for it at a library or bookseller.', borrow: 'This book is lent, not given away. Borrowing happens on Open Library.', 'free-external': 'Google lists this as public domain. Get it from the Google Books page, then import the file in My Library.' }[book.access];
       fill(sheet, h('button', { class: 'close', onclick: closeSheet, 'aria-label': 'Back' }, '←'),
-        h('div', { class: 'hero' }, cover(book)), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
+        h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, cover(book)), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
         h('p', { class: 'meta' }, [book.year, book.language?.toUpperCase(), book.rating && `★ ${book.rating.toFixed(1)} (${book.ratings || 0})`].filter(Boolean).join(' · ')),
         h('span', { class: 'badge' }, book.ext && !book.source ? 'Imported' : Catalog.LABEL[book.access] || 'Catalog only'),
         why && h('p', { class: 'muted' }, why), book.file?.license && h('p', { class: 'muted' }, 'Licence: ' + book.file.license), actions,
@@ -185,8 +206,8 @@ const App = (() => {
           d.status !== 'done' && d.status !== 'failed' && h('progress', d.total > 0 ? { value: d.bytes, max: d.total } : {})),
           d.status === 'done' && h('button', { onclick: () => Reader.open(d.key) }, 'Read'),
           d.status === 'failed' && h('button', { onclick: async () => { native().remove(d.key); await download(await Catalog.details(b)); go('downloads'); } }, 'Retry'),
-          h('button', { onclick: () => {
-            if (d.status === 'done' && !confirm('Remove the downloaded copy? Your notes and progress are kept.')) return;
+          h('button', { onclick: async () => {
+            if (d.status === 'done' && !await ask('Remove download?', { text: 'Your notes and reading progress are kept.', ok: 'Remove' })) return;
             native().remove(d.key); go('downloads');
           } }, d.status === 'done' || d.status === 'failed' ? 'Remove' : 'Cancel'));
       }) : empty('Nothing downloaded yet', 'Free books you download are kept here for offline reading.'));
@@ -244,11 +265,13 @@ const App = (() => {
     tab = name; gen++; clearTimeout(poll); closeSheet();
     $('#tabs').replaceChildren(...TABS.map(([id, label, icon]) => h('button', { class: id === tab ? 'on' : '', 'aria-current': id === tab ? 'page' : null, onclick: () => go(id) }, h('i', {}, icon), h('span', {}, label))));
     await TABS.find(t => t[0] === name)[3]();
+    Motion.scan(view);
     scrollTo(0, keepScroll ? y : 0);
   }
 
   // ---- callbacks from Android ----
   window.appBack = () => {
+    if (dismissDialog) { dismissDialog(); return true; }
     if (Reader.back()) return true;
     if (!$('#sheet').hidden) { closeSheet(); return true; }
     if (tab !== 'home') { go('home'); return true; }

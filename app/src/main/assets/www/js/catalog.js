@@ -31,7 +31,7 @@ const Catalog = (() => {
       authors: d.author_name || (d.authors || []).map(a => a.name).filter(Boolean),
       authorKey: (d.author_key || [])[0],
       cover: cover ? `https://covers.openlibrary.org/b/id/${cover}-M.jpg` : null,
-      year: d.first_publish_year, language: (d.language || [])[0], subjects: (d.subject || []).slice(0, 8),
+      year: d.first_publish_year, language: (d.language || []).includes('eng') ? 'eng' : (d.language || []).length === 1 ? d.language[0] : undefined, subjects: (d.subject || []).slice(0, 8),
       rating: d.ratings_average, ratings: d.ratings_count, ia: d.ia || [],
       file: null,
       access: d.ebook_access === 'public' ? 'check' : d.ebook_access === 'borrowable' ? 'borrow' : 'catalog',

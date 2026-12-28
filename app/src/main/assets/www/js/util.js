@@ -54,3 +54,21 @@ async function getJSON(url, { ttl = 36e5 } = {}) {
   if (cached) return cached.data; // stale beats nothing when offline
   throw err;
 }
+
+// In-app dialog. Resolves to the typed text (or true), or null when dismissed.
+let dismissDialog = null;
+function ask(title, { text, input, value = '', ok = 'OK', choices = [] } = {}) {
+  dismissDialog?.();
+  return new Promise(resolve => {
+    const field = input && h('input', { value, placeholder: input, maxLength: 500, 'aria-label': input });
+    const done = result => { dismissDialog = null; wrap.remove(); resolve(result); };
+    const wrap = h('div', { id: 'dialog', onclick: ev => { if (ev.target === wrap) done(null); } },
+      h('form', { role: 'dialog', 'aria-label': title, onsubmit: ev => { ev.preventDefault(); done(field ? field.value.trim() : true); } },
+        h('h3', {}, title), text && h('p', { class: 'muted' }, text), field,
+        choices.length ? h('div', { class: 'chips wrap' }, choices.map(x => h('button', { type: 'button', onclick: () => done(x) }, x))) : null,
+        h('div', { class: 'dialog-actions' }, h('button', { type: 'button', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'primary' }, ok))));
+    document.body.append(wrap);
+    dismissDialog = () => done(null);
+    field?.focus();
+  });
+}

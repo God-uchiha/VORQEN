@@ -1,6 +1,6 @@
 'use strict';
 const Reader = (() => {
-  const DEFAULTS = { theme: 'light', font: 'serif', size: 19, line: 1.6, margin: 24, paged: false };
+  const DEFAULTS = { theme: 'light', font: 'serif', size: 19, line: 1.6, margin: 24, paged: false, original: true };
   let S = null; // open session
 
   // ---- text offsets: positions survive font and layout changes ----
@@ -78,6 +78,7 @@ const Reader = (() => {
     S.ready = false; S.ch = ch; S.off = off; hideSelection();
     const root = await S.doc.chapter(ch);
     S.content.replaceChildren(...root.childNodes);
+    S.bookCss = root.bookCss || ''; applyBookStyle();
     (await notesFor()).filter(n => n.kind === 'highlight' && n.ch === ch).forEach(mark);
     const a = anchor && S.content.querySelector(`[data-anchor="${CSS.escape(anchor)}"]`);
     if (a) { S.off = off = offsetOf(S.content, a, 0); }
@@ -117,7 +118,7 @@ const Reader = (() => {
   }
   const hideSelection = () => S && S.selbar && (S.selbar.hidden = true);
   async function addNote(sel, withText) {
-    const note = withText ? prompt('Your note') : '';
+    const note = withText ? await ask('Add a note', { input: 'Your thoughts', ok: 'Save' }) : '';
     if (withText && !note) return;
     const rec = { id: crypto.randomUUID(), book: S.book.id, kind: 'highlight', ch: S.ch, ...sel, note, at: Date.now() };
     await Store.put('notes', rec); mark(rec); getSelection().removeAllRanges(); hideSelection(); toast(withText ? 'Note saved' : 'Highlighted');
@@ -180,6 +181,8 @@ const Reader = (() => {
     };
     panel('Search this book', h('input', { type: 'search', placeholder: 'Word or phrase', onchange: e => run(e.target.value.trim()) }), out);
   }
+  // Kept outside the article so it never shifts saved text positions.
+  function applyBookStyle() { S.styleEl.textContent = S.cfg.original ? S.bookCss : ''; }
   function applyStyle() {
     const c = S.cfg;
     S.root.dataset.theme = c.theme;
@@ -195,14 +198,14 @@ const Reader = (() => {
   function settings() {
     const change = async (k, v) => {
       if (!S.pdf) S.off = firstVisibleOffset();
-      S.cfg[k] = v; await Store.set('readerCfg', S.cfg); applyStyle();
+      S.cfg[k] = v; await Store.set('readerCfg', S.cfg); applyStyle(); applyBookStyle();
       if (!S.pdf) scrollToOffset(S.off);
       settings();
     };
     const pick = (k, options) => h('div', { class: 'seg' }, options.map(([v, l]) => h('button', { class: S.cfg[k] === v ? 'on' : '', onclick: () => change(k, v) }, l)));
     const range = (k, label, min, max, step) => h('label', {}, `${label}: ${S.cfg[k]}`, h('input', { type: 'range', min, max, step, value: S.cfg[k], onchange: e => change(k, +e.target.value) }));
     panel('Reading settings', pick('theme', [['light', 'Light'], ['sepia', 'Sepia'], ['dark', 'Dark']]),
-      !S.pdf && [pick('font', [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Mono']]), pick('paged', [[false, 'Scroll'], [true, 'Pages']]),
+      !S.pdf && [pick('original', [[true, 'Original book'], [false, 'My style']]), pick('font', [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Mono']]), pick('paged', [[false, 'Scroll'], [true, 'Pages']]),
         range('size', 'Font size', 14, 34, 1), range('line', 'Line spacing', 1.2, 2.4, 0.1), range('margin', 'Margins', 8, 56, 4)],
       S.pdf && h('p', { class: 'muted' }, 'PDF pages keep their printed layout. Pinch to zoom.'));
   }
@@ -264,9 +267,10 @@ const Reader = (() => {
     const content = h('article', { id: 'content' }), scroller = h('div', { id: 'scroller' }, content);
     const icon = (label, text, fn) => h('button', { 'aria-label': label, title: label, onclick: fn }, text);
     const selbar = h('div', { id: 'selbar', hidden: true });
-    const panelEl = h('div', { id: 'panel', hidden: true }), foot = h('footer');
-    S = { book, root, content, scroller, selbar, panel: panelEl, foot, cfg: { ...DEFAULTS, ...await Store.setting('readerCfg', {}) }, ch: 0, off: 0, active: Date.now() };
+    const panelEl = h('div', { id: 'panel', hidden: true }), foot = h('footer'), styleEl = h('style');
+    S = { book, root, content, scroller, styleEl, bookCss: '', selbar, panel: panelEl, foot, cfg: { ...DEFAULTS, ...await Store.setting('readerCfg', {}) }, ch: 0, off: 0, active: Date.now() };
     root.replaceChildren(
+      styleEl,
       h('header', {}, icon('Close book', '←', close), h('span', {}, book.title), icon('Contents', '☰', contents), icon('Search in book', '⌕', () => S.pdf ? toast('Search is not available for PDF') : find()), icon('Text settings', 'Aa', settings)),
       scroller,
       h('div', { class: 'bar' }, icon('Previous', '‹', () => S.pdf ? pdfGo(S.ch - 1) : turn(-1)), icon('Bookmark', '🔖', bookmark), icon('Bookmarks and notes', '✎', marks),
