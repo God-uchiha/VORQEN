@@ -42,6 +42,17 @@ const App = (() => {
     return el;
   }
 
+  function section(title, note, box, load, item) {
+    const el = h('section', {}, h('h2', {}, title), h('p', { class: 'muted' }, note), box);
+    const run = () => load().then(list => { if (!list.length) return el.remove(); fill(box, list.map(item)); Motion.scan(el); })
+      .catch(e => fill(box, h('div', { class: 'error' }, e.message, h('button', { onclick: run }, 'Retry'))));
+    run();
+    return el;
+  }
+  const ranked = (b, i) => h('button', { class: 'ranked', onclick: () => detail(b) }, h('em', {}, String(i + 1).padStart(2, '0')), cover(b), h('div', {}, h('b', {}, b.title), h('span', {}, author(b))));
+  const plate = (b, i) => h('button', { class: 'plate' + (i ? '' : ' lead'), onclick: () => detail(b) }, cover(b), h('b', {}, b.title), h('span', {}, author(b)));
+  const tiles = (entries, open) => h('div', { class: 'tiles' }, entries.map(([label, value], i) => h('button', { style: `--hue:${(i * 47 + 8) % 360}`, onclick: () => open(value) }, label)));
+
   async function home() {
     const name = await Store.setting('name', '');
     const books = await Store.all('books');
@@ -51,6 +62,9 @@ const App = (() => {
     const taste = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
     const known = new Set(books.map(b => b.id));
     const hour = new Date().getHours();
+    const lang = await Store.setting('bookLang', '');
+    const gut = p => Catalog.gutendex({ lang, ...p }).then(r => r.books);
+    const favourite = books.filter(b => b.inLibrary || b.later || b.readAt).flatMap(b => b.authors || [])[0];
     let trend;
     const trending = () => trend || (trend = Catalog.trending());
     fill(view, 
@@ -59,11 +73,15 @@ const App = (() => {
       reading.length ? h('section', {}, h('h2', {}, 'Continue reading'), reading.slice(0, 3).map(b => h('button', { class: 'continue', onclick: () => Reader.open(b.id) }, cover(b),
         h('div', {}, h('b', {}, b.title), h('span', {}, author(b)), h('progress', { value: b.progress || 0, max: 1 }), h('small', {}, Math.round((b.progress || 0) * 100) + '% read'))))) : null,
       shelf('Trending worldwide', () => trending(), 'Today on Open Library'),
-      shelf('Popular books', async () => (await Catalog.gutendex({})).books, 'Most downloaded on Project Gutenberg'),
-      shelf("Editor's picks", async () => (await Catalog.gutendex({ ids: PICKS })).books),
-      shelf('Recommended for you', async () => (await Catalog.gutendex({ topic: taste || 'fiction' })).books.filter(b => !known.has(b.id)), taste ? 'Because you saved books about ' + taste : 'Save a few books and this shelf adapts to them'),
-      h('section', {}, h('h2', {}, 'Browse by genre'), h('div', { class: 'chips' }, GENRES.map(g => h('button', { onclick: () => explore({ subject: g.toLowerCase() }) }, g)))),
-      shelf('Recently added', async () => (await Catalog.gutendex({ sort: 'descending' })).books, 'Newest on Project Gutenberg'),
+      shelf('Popular books', () => gut({}), 'Most downloaded on Project Gutenberg'),
+      section("Editor's picks", 'A short list chosen by hand', h('div', { class: 'ranks' }), async () => (await gut({ ids: PICKS, lang: '' })).slice(0, 5), ranked),
+      section('Hidden gems', 'Public domain books that fewer readers reach', h('div', { class: 'plates' }), async () => (await gut({ page: 20 })).slice(0, 5), plate),
+      shelf('Underrated books', async () => (await Catalog.openLibrary({ subject: 'classics', sort: 'rating', lang })).books.filter(b => b.ratings >= 2 && b.ratings <= 60), 'Well rated by a small number of Open Library readers'),
+      favourite ? shelf('Books you might like', async () => (await Catalog.search({ author: favourite })).books.filter(b => !known.has(b.id)), 'More from ' + favourite) : null,
+      shelf('Recommended for you', async () => (await gut({ topic: taste || 'fiction' })).filter(b => !known.has(b.id)), taste ? 'Because you saved books about ' + taste : 'Save a few books and this shelf adapts to them'),
+      h('section', {}, h('h2', {}, 'Genre collections'), tiles(GENRES.slice(0, 8).map(g => [g, g.toLowerCase()]), g => explore({ subject: g }))),
+      h('section', {}, h('h2', {}, 'International collections'), tiles([['Français', 'fr'], ['Deutsch', 'de'], ['Español', 'es'], ['Italiano', 'it'], ['Português', 'pt'], ['中文', 'zh'], ['日本語', 'ja'], ['हिन्दी', 'hi']], l => explore({ lang: l }))),
+      shelf('Recently added', () => gut({ sort: 'descending' }), 'Newest on Project Gutenberg'),
       shelf('Discover new authors', async () => {
         const mine = new Set(books.flatMap(b => b.authors || []));
         const seen = new Set();
@@ -75,14 +93,15 @@ const App = (() => {
   async function explore(preset) {
     if (preset) { lastQuery = preset; if (tab !== 'explore') return go('explore'); }
     const mine = gen;
-    const f = lastQuery;
+    const preferred = await Store.setting('bookLang', '');
+    const f = 'lang' in lastQuery || !preferred || !Object.keys(lastQuery).length ? lastQuery : { ...lastQuery, lang: preferred };
     const results = h('div'), status = h('div', { 'aria-live': 'polite' });
     const select = (name, options) => h('select', { name, 'aria-label': name }, options.map(([v, l]) => h('option', { value: v, selected: String(f[name] || '') === v }, l)));
     const input = (name, placeholder, type = 'text') => h('input', { name, placeholder, type, value: f[name] || '' });
     const form = h('form', { class: 'search', onsubmit: e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); lastQuery = d; go('explore'); } },
       input('q', 'Search every catalog', 'search'),
       h('details', { open: !!(f.title || f.author || f.lang || f.from || f.to || f.source || f.free) }, h('summary', {}, 'Filters'),
-        input('title', 'Title'), input('author', 'Author'), input('subject', 'Genre or subject'),
+        input('title', 'Title'), input('author', 'Author'), input('subject', 'Genre or subject'), input('isbn', 'ISBN'),
         select('lang', [['', 'Any language'], ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ru', 'Russian'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['bn', 'Bengali'], ['ar', 'Arabic'], ['la', 'Latin']]),
         h('div', { class: 'two' }, input('from', 'Published from', 'number'), input('to', 'Published to', 'number')),
         select('source', [['', 'All catalogs'], ['gutenberg', 'Project Gutenberg'], ['openlibrary', 'Open Library'], ['google', 'Google Books']]),
@@ -108,6 +127,24 @@ const App = (() => {
     run();
   }
 
+  const preview = url => { if (native()) native().preview(url); else openUrl(url); };
+  const dlText = d => d.status === 'running' ? `${d.total > 0 ? Math.round(d.bytes / d.total * 100) + '% · ' : ''}${fmtBytes(d.bytes)}${d.speed ? ' · ' + fmtBytes(d.speed) + '/s' : ''}`
+    : d.status === 'queued' ? 'In the queue' : d.status === 'done' ? 'On this device · ' + fmtBytes(d.bytes) : d.reason || d.status;
+  const bar = d => h('progress', d.total > 0 ? { value: d.bytes, max: d.total } : {});
+  const transferButtons = (d, after) => [
+    ['running', 'queued', 'waiting'].includes(d.status) && h('button', { onclick: () => { native().pause(d.key); after(); } }, 'Pause'),
+    ['paused', 'waiting', 'failed'].includes(d.status) && h('button', { onclick: () => { native().resume(d.key); after(); } }, d.status === 'failed' ? 'Retry' : 'Resume'),
+    d.status !== 'done' && h('button', { onclick: () => { native().remove(d.key); after(); } }, 'Cancel')];
+  function editionList(work) {
+    const el = h('section', {}, h('h2', {}, 'Editions'), h('p', { class: 'muted' }, 'Loading editions…'));
+    Catalog.editions(work).then(list => {
+      if (!list.length) return el.remove();
+      el.lastChild.replaceWith(h('div', {}, list.map(x => h('div', { class: 'edition' }, h('b', {}, x.title),
+        h('small', {}, [x.publisher, x.date, x.language?.toUpperCase(), x.format, x.pages && x.pages + ' pages', x.isbn && 'ISBN ' + x.isbn].filter(Boolean).join(' · '))))));
+    }).catch(() => el.remove());
+    return el;
+  }
+
   // ---- book page ----
   const closeSheet = () => { $('#sheet').hidden = true; $('#sheet').replaceChildren(); };
   const downloads = () => native() ? JSON.parse(native().downloads()) : [];
@@ -121,17 +158,16 @@ const App = (() => {
       const actions = h('div', { class: 'actions' });
       if (dl?.status === 'done' || (saved?.ext && !native())) actions.append(h('button', { class: 'primary', onclick: () => { closeSheet(); Reader.open(book.id); } }, saved?.progress ? 'Continue reading' : 'Read now'));
       else if (dl && dl.status !== 'failed') {
-        const pct = dl.total > 0 ? Math.round(dl.bytes / dl.total * 100) : null;
-        actions.append(h('div', { class: 'progress-box' }, h('b', {}, dl.status === 'paused' ? dl.reason : pct == null ? 'Downloading…' : `Downloading… ${pct}%`), h('progress', pct == null ? {} : { value: pct, max: 100 })));
+        actions.append(h('div', { class: 'progress-box' }, h('b', {}, dlText(dl)), bar(dl), h('div', { class: 'two' }, transferButtons(dl, () => paint()))));
         clearTimeout(sheet._poll);
-        sheet._poll = setTimeout(() => { if (!sheet.hidden && sheet.dataset.id === book.id) paint(); }, 800);
+        if (dl.status !== 'paused') sheet._poll = setTimeout(() => { if (!sheet.hidden && sheet.dataset.id === book.id) paint(); }, 800);
       }
       else if (book.file) actions.append(h('button', { class: 'primary', onclick: () => download(book).then(() => paint()) }, `Download ${book.file.ext.toUpperCase()}${book.file.size ? ' · ' + fmtBytes(book.file.size) : ''}`));
-      else if (loading) actions.append(h('button', { class: 'primary', disabled: true }, 'Checking availability…'));
-      if (book.access === 'borrow') actions.append(h('button', { onclick: () => openUrl(book.page) }, 'Borrow on Open Library'));
-      if (book.buy) actions.append(h('button', { onclick: () => openUrl(book.buy) }, 'Buy'));
-      if (book.preview) actions.append(h('button', { onclick: () => openUrl(book.preview) }, 'Preview chapters'));
-      if (book.page) actions.append(h('button', { onclick: () => openUrl(book.page) }, 'View source page'));
+      if (book.files?.length > 1 && !dl) actions.append(...book.files.filter(f => f.ext !== book.file.ext).map(f => h('button', { onclick: () => download({ ...book, file: f }).then(() => paint()) }, `Download as ${f.ext.toUpperCase()}`)));
+      if (!book.file && loading) actions.append(h('button', { class: 'primary', disabled: true }, 'Checking availability…'));
+      if (book.access === 'borrow') actions.append(h('button', { onclick: () => preview(book.page) }, 'Borrow'));
+      if (book.buy) actions.append(h('button', { onclick: () => preview(book.buy) }, 'Buy'));
+      if (book.preview) actions.append(h('button', { onclick: () => preview(book.preview) }, 'Read preview'));
       actions.append(
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, later: !s.later }); paint(); } }, saved?.later ? '★ Saved' : '☆ Save for later'),
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, finished: !s.finished }); paint(); } }, saved?.finished ? '✓ Completed' : 'Mark completed'),
@@ -143,19 +179,22 @@ const App = (() => {
           const cols = s.collections.includes(name) ? s.collections.filter(c => c !== name) : [...s.collections, name];
           await Store.put('books', { ...s, collections: cols }); toast(cols.includes(name) ? 'Added to ' + name : 'Removed from ' + name); paint();
         } }, 'Collections…'));
-      const why = { restricted: 'This edition is in copyright or its status is unknown, so no download is offered.', catalog: 'No legally downloadable copy was found. You can look for it at a library or bookseller.', borrow: 'This book is lent, not given away. Borrowing happens on Open Library.', 'free-external': 'Google lists this as public domain. Get it from the Google Books page, then import the file in My Library.' }[book.access];
+      actions.append(h('button', { onclick: async () => { const x = await Store.upsertBook(book); await Store.put('books', { ...x, inLibrary: !x.inLibrary }); paint(); } }, saved?.inLibrary ? '✓ In library' : '+ Add to library'));
+      const why = { restricted: 'This edition is in copyright or its status is unknown, so no download is offered.', catalog: 'No legally downloadable copy was found. You can look for it at a library or bookseller.', borrow: 'This book is lent, not given away. Borrowing opens inside Folio and may need a free library account.', 'free-external': 'Google lists this as public domain. You can read it in the preview.' }[book.access];
       fill(sheet, h('button', { class: 'close', onclick: closeSheet, 'aria-label': 'Back' }, '←'),
         h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, cover(book)), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
         h('p', { class: 'meta' }, [book.year, book.language?.toUpperCase(), book.rating && `★ ${book.rating.toFixed(1)} (${book.ratings || 0})`].filter(Boolean).join(' · ')),
         h('span', { class: 'badge' }, book.ext && !book.source ? 'Imported' : Catalog.LABEL[book.access] || 'Catalog only'),
         why && h('p', { class: 'muted' }, why), book.file?.license && h('p', { class: 'muted' }, 'Licence: ' + book.file.license), actions,
         saved?.collections?.length ? h('p', { class: 'muted' }, 'In: ' + saved.collections.join(', ')) : null,
+        h('dl', { class: 'facts' }, [['Genre', (book.subjects || []).slice(0, 3).join(', ')], ['First published', book.year], ['Language', book.language?.toUpperCase()], ['Formats', (book.files?.length ? book.files : book.file ? [book.file] : []).map(f => f.ext.toUpperCase()).join(', ')]].filter(x => x[1]).map(([k, val]) => h('div', {}, h('dt', {}, k), h('dd', {}, String(val))))),
         book.description && h('section', {}, h('h2', {}, 'About this book'), h('p', {}, book.description)),
         book.authorBio && h('section', {}, h('h2', {}, 'About the author'), h('p', {}, book.authorBio)),
         book.subjects?.length ? h('div', { class: 'chips wrap' }, book.subjects.map(s => h('button', { onclick: () => { closeSheet(); explore({ subject: s.split(' -- ')[0] }); } }, s))) : null,
+        book.work && !loading ? (sheet._editions ||= editionList(book.work)) : null,
         book.authors?.[0] && !loading ? (sheet._related ||= shelf('More by ' + book.authors[0], async () => (await Catalog.search({ author: book.authors[0] })).books.filter(x => x.id !== book.id).slice(0, 12))) : null);
     };
-    sheet._related = null;
+    sheet._related = null; sheet._editions = null;
     sheet._paint = () => paint();
     await paint(true);
     book = await Catalog.details(book);
@@ -167,7 +206,7 @@ const App = (() => {
     if (!native()) return toast('Downloads need the Android app');
     // Rights are decided by the catalog; never trust a stale saved link without one.
     if (!book.file) return toast('No authorised download for this book');
-    const result = native().download(book.id, book.file.url, book.title, book.file.ext);
+    const result = native().download(book.id, book.file.url, book.title, book.file.ext, book.file.md5 || '');
     if (result === 'duplicate') return toast('Already downloaded or downloading');
     if (result !== 'ok') return toast(result);
     const saved = await Store.upsertBook(book);
@@ -176,48 +215,75 @@ const App = (() => {
   }
 
   // ---- library ----
-  let libFilter = 'downloaded';
+  let libFilter = 'all', libSort = 'recent', libFind = '';
   async function library() {
-    const books = (await Store.all('books')).sort((a, b) => (b.readAt || b.addedAt) - (a.readAt || a.addedAt));
+    const mine = gen;
+    const marked = new Set((await Store.all('notes')).filter(n => n.kind === 'bookmark').map(n => n.book));
+    const books = (await Store.all('books')).filter(b => b.inLibrary || b.ext || b.later || b.finished || b.readAt || b.collections?.length || marked.has(b.id));
+    const shelves = await Store.setting('shelves', []);
+    if (mine !== gen) return;
     const done = new Set(downloads().filter(d => d.status === 'done').map(d => d.key));
     const has = b => native() ? done.has(b.id) : !!b.ext;
-    const collections = [...new Set(books.flatMap(b => b.collections || []))].sort();
-    const filters = [['downloaded', 'Downloaded', has], ['reading', 'Reading', b => b.readAt && !b.finished], ['later', 'Saved', b => b.later], ['done', 'Completed', b => b.finished], ...collections.map(c => ['c:' + c, c, b => b.collections?.includes(c)])];
+    const custom = [...new Set([...shelves, ...books.flatMap(b => b.collections || [])])].sort();
+    const filters = [['all', 'All books', () => true], ['downloaded', 'Downloaded', has], ['reading', 'Currently reading', b => b.readAt && !b.finished], ['done', 'Finished', b => b.finished], ['later', 'Saved for later', b => b.later], ['marked', 'Bookmarked', b => marked.has(b.id)], ...custom.map(x => ['c:' + x, x, b => b.collections?.includes(x)])];
     const current = filters.find(f => f[0] === libFilter) || filters[0];
-    const list = books.filter(current[2]);
+    const sorts = { recent: (a, b) => (b.readAt || b.addedAt) - (a.readAt || a.addedAt), title: (a, b) => a.title.localeCompare(b.title), author: (a, b) => author(a).localeCompare(author(b)), progress: (a, b) => (b.progress || 0) - (a.progress || 0) };
+    const list = h('div');
+    const draw = () => {
+      const found = books.filter(current[2]).filter(b => (b.title + ' ' + author(b)).toLowerCase().includes(libFind.toLowerCase())).sort(sorts[libSort]);
+      fill(list, found.length ? grid(found) : empty('This shelf is empty', 'Books you add, download or finish appear here.', h('button', { class: 'primary', onclick: () => go('explore') }, 'Find a book')));
+      Motion.scan(view);
+    };
+    const newShelf = async () => {
+      const name = await ask('New shelf', { input: 'Shelf name', ok: 'Create' });
+      if (!name) return;
+      await Store.set('shelves', [...new Set([...shelves, name])]); libFilter = 'c:' + name; go('library');
+    };
+    const dropShelf = async () => {
+      if (!await ask('Delete this shelf?', { text: 'The books stay in your library.', ok: 'Delete' })) return;
+      const name = current[1];
+      await Store.set('shelves', shelves.filter(x => x !== name));
+      for (const b of books.filter(current[2])) await Store.put('books', { ...b, collections: b.collections.filter(x => x !== name) });
+      libFilter = 'all'; go('library');
+    };
     fill(view, h('header', { class: 'masthead' }, h('h1', {}, 'My Library')),
-      h('div', { class: 'chips' }, filters.map(f => h('button', { class: f === current ? 'on' : '', onclick: () => { libFilter = f[0]; go('library'); } }, f[1]))),
+      h('div', { class: 'chips' }, filters.map(f => h('button', { class: f === current ? 'on' : '', onclick: () => { libFilter = f[0]; go('library'); } }, f[1])), h('button', { onclick: newShelf }, '+ New shelf')),
+      h('div', { class: 'two' }, h('input', { type: 'search', placeholder: 'Search your library', value: libFind, oninput: e => { libFind = e.target.value; draw(); } }),
+        h('select', { 'aria-label': 'Sort', onchange: e => { libSort = e.target.value; draw(); } }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['progress', 'Progress']].map(([val, l]) => h('option', { value: val, selected: val === libSort }, l)))),
       h('button', { class: 'wide', onclick: () => native() ? native().pickImport() : toast('Import needs the Android app') }, '+ Import EPUB, PDF or TXT'),
-      list.length ? grid(list) : empty('This shelf is empty', 'Books you download, save or finish appear here.', h('button', { class: 'primary', onclick: () => go('explore') }, 'Find a book')));
+      current[0].startsWith('c:') ? h('button', { class: 'wide', onclick: dropShelf }, 'Delete this shelf') : null,
+      list);
+    draw();
   }
 
   // ---- downloads ----
   async function downloadsView() {
     const mine = gen;
     const books = new Map((await Store.all('books')).map(b => [b.id, b]));
-    const list = downloads();
+    const list = downloads().sort((a, b) => b.added - a.added);
     if (mine !== gen) return;
     const info = native() ? JSON.parse(native().storage()) : { used: 0, free: 0 };
+    const history = native() ? JSON.parse(native().history()) : [];
+    const again = () => downloadsView();
+    const row = d => h('div', { class: 'dl' }, h('div', {}, h('b', {}, books.get(d.key)?.title || d.title), h('small', {}, dlText(d)), d.status !== 'done' && d.status !== 'failed' && bar(d),
+      h('div', { class: 'dl-actions' }, d.status === 'done' && h('button', { onclick: () => Reader.open(d.key) }, 'Read'), transferButtons(d, again),
+        d.status === 'done' && h('button', { onclick: async () => { if (await ask('Remove download?', { text: 'Your notes and reading progress are kept.', ok: 'Remove' })) { native().remove(d.key); again(); } } }, 'Remove'))));
+    const groups = [['Active', ['running', 'queued', 'waiting']], ['Paused', ['paused']], ['Failed', ['failed']], ['Completed', ['done']]]
+      .map(([title, states]) => [title, list.filter(d => states.includes(d.status))]).filter(g => g[1].length);
+    const y = scrollY;
     fill(view, h('header', { class: 'masthead' }, h('h1', {}, 'Downloads'), h('p', { class: 'muted' }, `${fmtBytes(info.used)} used by books · ${fmtBytes(info.free)} free`)),
-      list.length ? list.map(d => {
-        const b = books.get(d.key) || { id: d.key, title: d.title, authors: [] };
-        return h('div', { class: 'dl' }, h('div', {}, h('b', {}, b.title),
-          h('small', {}, d.status === 'done' ? 'On this device · ' + fmtBytes(d.bytes) : d.status === 'failed' ? d.reason : d.status === 'paused' ? d.reason : `${fmtBytes(d.bytes)}${d.total > 0 ? ' of ' + fmtBytes(d.total) : ''}`),
-          d.status !== 'done' && d.status !== 'failed' && h('progress', d.total > 0 ? { value: d.bytes, max: d.total } : {})),
-          d.status === 'done' && h('button', { onclick: () => Reader.open(d.key) }, 'Read'),
-          d.status === 'failed' && h('button', { onclick: async () => { native().remove(d.key); await download(await Catalog.details(b)); go('downloads'); } }, 'Retry'),
-          h('button', { onclick: async () => {
-            if (d.status === 'done' && !await ask('Remove download?', { text: 'Your notes and reading progress are kept.', ok: 'Remove' })) return;
-            native().remove(d.key); go('downloads');
-          } }, d.status === 'done' || d.status === 'failed' ? 'Remove' : 'Cancel'));
-      }) : empty('Nothing downloaded yet', 'Free books you download are kept here for offline reading.'));
+      groups.length ? groups.map(([title, items]) => h('section', {}, h('h2', {}, title), items.map(row))) : empty('Nothing downloaded yet', 'Free books you download are kept here for offline reading.'),
+      history.length ? h('section', {}, h('h2', {}, 'History'), history.slice(0, 20).map(x => h('p', { class: 'muted' }, `${x.title} · ${x.event === 'done' ? 'downloaded' : x.event} · ${new Date(x.at).toLocaleDateString()}`)),
+        h('button', { onclick: () => { native().clearHistory(); again(); } }, 'Clear history')) : null);
+    scrollTo(0, y);
     clearTimeout(poll);
-    if (list.some(d => d.status === 'running' || d.status === 'pending' || d.status === 'paused')) poll = setTimeout(() => { if (tab === 'downloads') downloadsView(); }, 1000);
+    if (list.some(d => ['running', 'queued', 'waiting'].includes(d.status))) poll = setTimeout(() => { if (tab === 'downloads') downloadsView(); }, 1000);
   }
 
   // ---- profile ----
   async function profile() {
     const [name, goal, key, ui] = await Promise.all([Store.setting('name', ''), Store.setting('goal', 20), Store.setting('googleKey', ''), Store.setting('ui', {})]);
+    const [bookLang, wifiOnly, track] = await Promise.all([Store.setting('bookLang', ''), Store.setting('wifiOnly', false), Store.setting('track', true)]);
     const stats = Object.fromEntries((await Store.all('stats')).map(s => [s.id, s.seconds]));
     const books = await Store.all('books');
     const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return [d, Math.round((stats[dayKey(d)] || 0) / 60)]; });
@@ -237,22 +303,38 @@ const App = (() => {
       h('section', {}, h('h2', {}, 'Settings'),
         field('Your name', h('input', { value: name, onchange: e => Store.set('name', e.target.value.trim()) })),
         field('Daily goal (minutes)', h('input', { type: 'number', min: 1, max: 600, value: goal, onchange: async e => { await Store.set('goal', Math.max(1, +e.target.value || 20)); go('profile'); } })),
-        field('App theme', h('select', { onchange: e => uiSet('theme', e.target.value) }, [['', 'Follow system'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => h('option', { value: v, selected: (ui.theme || '') === v }, l)))),
+        field('App theme', h('select', { onchange: e => uiSet('theme', e.target.value) }, [['', 'Follow system'], ['paper', 'Warm Paper'], ['light', 'Pure Light'], ['dark', 'Premium Dark'], ['midnight', 'Midnight']].map(([v, l]) => h('option', { value: v, selected: (ui.theme || '') === v }, l)))),
+        h('div', { class: 'accents', role: 'group', 'aria-label': 'Accent colour' }, Object.entries(ACCENTS).map(([name, c]) => h('button', { 'aria-label': name, title: name, class: (ui.accent || 'oxblood') === name ? 'on' : '', style: `background:${c[0]}`, onclick: () => uiSet('accent', name) }))),
         field('Interface text size', h('select', { onchange: e => uiSet('scale', +e.target.value) }, [[1, 'Standard'], [1.15, 'Large'], [1.3, 'Largest']].map(([v, l]) => h('option', { value: v, selected: (ui.scale || 1) === v }, l)))),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!ui.contrast, onchange: e => uiSet('contrast', e.target.checked) }), 'High contrast'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!ui.still, onchange: e => uiSet('still', e.target.checked) }), 'Reduce motion'),
         field('Google Books API key (optional)', h('input', { value: key, placeholder: 'Raises Google search limits', onchange: e => Store.set('googleKey', e.target.value.trim()) }))),
+      h('section', {}, h('h2', {}, 'Language and downloads'),
+        field('Preferred book language', h('select', { onchange: e => Store.set('bookLang', e.target.value) }, [['', 'Any'], ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['hi', 'Hindi']].map(([val, l]) => h('option', { value: val, selected: bookLang === val }, l)))),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: wifiOnly, onchange: e => { Store.set('wifiOnly', e.target.checked); native()?.setWifiOnly(e.target.checked); } }), 'Download on Wi-Fi only')),
+      h('section', {}, h('h2', {}, 'Reading history'), books.filter(b => b.readAt).sort((a, b) => b.readAt - a.readAt).slice(0, 8).map(b => h('p', { class: 'muted' }, `${b.title} · ${Math.round((b.progress || 0) * 100)}% · ${new Date(b.readAt).toLocaleDateString()}`)),
+        books.some(b => b.readAt) ? null : h('p', { class: 'muted' }, 'Books you open will be listed here.')),
+      h('section', {}, h('h2', {}, 'Privacy and storage'), h('p', { class: 'muted' }, 'Your library stays on this phone. Searches go to the book catalogs.'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: track, onchange: e => Store.set('track', e.target.checked) }), 'Record reading time'),
+        h('button', { class: 'wide', onclick: async () => { if (await ask('Clear reading time?', { text: 'Books, notes and progress are kept.', ok: 'Clear' })) { await Store.clear('stats'); go('profile'); } } }, 'Clear reading statistics'),
+        h('button', { class: 'wide', onclick: async () => { if (await ask('Delete all downloads?', { text: 'Imported books are deleted too. Notes and progress are kept.', ok: 'Delete' })) { downloads().forEach(d => native().remove(d.key)); toast('Downloads deleted'); } } }, 'Delete all downloads')),
       h('section', {}, h('h2', {}, 'Backup'), h('p', { class: 'muted' }, 'Saves your library, progress, notes and statistics to a file. Book files are not included.'),
         h('button', { class: 'wide', onclick: async () => { const json = await Store.backup(); native() ? native().saveBackup(json) : toast('Backup needs the Android app'); } }, 'Back up'),
         h('button', { class: 'wide', onclick: () => native() ? native().openBackup() : toast('Restore needs the Android app') }, 'Restore'),
         h('button', { class: 'wide', onclick: async () => { await Store.clear('cache'); toast('Catalog cache cleared'); } }, 'Clear catalog cache')));
   }
 
+  // accent: [on light themes, on dark themes]
+  const ACCENTS = { oxblood: ['#8a2f27', '#e08a72'], forest: ['#2f6249', '#7fc4a0'], indigo: ['#3a4a8c', '#9fb0f0'], plum: ['#6d3560', '#d79ac6'], amber: ['#8a5a14', '#e0b260'] };
   async function applyUi() {
     const ui = await Store.setting('ui', {});
-    const dark = ui.theme ? ui.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    const theme = ui.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'paper');
+    const dark = theme === 'dark' || theme === 'midnight';
     const root = document.documentElement;
-    root.dataset.theme = dark ? 'dark' : 'light';
+    root.dataset.theme = theme;
+    const accent = ACCENTS[ui.accent] || ACCENTS.oxblood;
+    root.style.setProperty('--accent', accent[dark ? 1 : 0]);
+    root.style.setProperty('--on-accent', dark ? '#14100f' : '#fff8f0');
     root.style.fontSize = 16 * (ui.scale || 1) + 'px';
     root.classList.toggle('contrast', !!ui.contrast);
     root.classList.toggle('still', !!ui.still);

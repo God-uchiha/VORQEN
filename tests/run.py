@@ -27,7 +27,9 @@ BRIDGE = """
 window.__dl = JSON.parse(localStorage.dl || '[]');
 const save = () => localStorage.dl = JSON.stringify(__dl);
 window.Android = {
-  download(key,url,title,ext){ if(__dl.some(d=>d.key===key)) return 'duplicate'; __dl.push({key,title,ext,status:'done',bytes:4096,total:4096,reason:''}); save(); return 'ok'; },
+  download(key,url,title,ext,md5){ if(__dl.some(d=>d.key===key)) return 'duplicate'; __dl.push({key,title,ext,status:'running',bytes:1024,total:4096,speed:2000,reason:'',added:1}); save(); return 'ok'; },
+  pause(k){ __dl.find(d=>d.key===k).status='paused'; save() }, resume(k){ Object.assign(__dl.find(d=>d.key===k),{status:'done',bytes:4096}); save() },
+  history(){ return '[]' }, clearHistory(){}, setWifiOnly(){}, preview(u){ window.__preview=u },
   downloads(){ return JSON.stringify(__dl) }, remove(k){ __dl=__dl.filter(d=>d.key!==k); save() },
   storage(){ return '{"used":4096,"free":5000000000}' }, speak(t){ window.__said=t }, stopSpeak(){}, copy(){}, openUrl(){}, immersive(){}, setDark(){}
 };
@@ -89,7 +91,9 @@ with sync_playwright() as p:
     check("collection uses the in-app dialog", not page.locator("#dialog").count())
     page.click("#sheet .close")
     page.click(".grid >> text=Frankenstein"); page.click("#sheet button:has-text('Download EPUB')")
-    page.wait_for_selector("#sheet >> text=Read now"); page.screenshot(path=SHOTS / "detail.png")
+    page.click("#sheet button:has-text('Pause')"); page.wait_for_selector("#sheet >> text=Resume")
+    check("download pauses", page.evaluate("__dl[0].status") == "paused")
+    page.click("#sheet button:has-text('Resume')"); page.wait_for_selector("#sheet >> text=Read now"); page.screenshot(path=SHOTS / "detail.png")
     check("book page does not shift sideways", page.evaluate("(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth && s.scrollLeft === 0 })()"))
     check("duplicate download refused", page.evaluate("Android.download('gut-84','u','t','epub')") == "duplicate")
 
@@ -144,6 +148,18 @@ with sync_playwright() as p:
         check(f"no sideways overflow at {w}px", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
     txt = page.evaluate("""async () => { const t = Epub.loadText(new TextEncoder().encode(['Intro '.repeat(60), 'CHAPTER I', 'It began. '.repeat(40), 'CHAPTER II', 'It ended.'].join('\\n\\n'))); return [t.count, t.toc.map(x => x.label), (await t.chapter(1)).textContent.includes('It began')] }""")
     check("TXT splits into chapters", txt[0] == 3 and txt[1][1:] == ["CHAPTER I", "CHAPTER II"] and txt[2])
+    page.set_viewport_size({"width": 390, "height": 800})
+    for theme in ("paper", "light", "dark", "midnight"):
+        page.click("#tabs >> text=Profile"); page.select_option("select >> nth=0", theme); page.wait_for_timeout(300)
+        check("theme " + theme, page.evaluate("document.documentElement.dataset.theme") == theme)
+    page.click("#tabs >> text=My Library"); page.click("text=+ New shelf"); page.fill("#dialog input", "Sea stories"); page.click("#dialog .primary")
+    page.wait_for_selector("text=Delete this shelf"); check("custom shelf created", True)
+    page.click(".chips >> text=All books"); page.fill("input[type=search]", "franken"); page.wait_for_timeout(300)
+    check("library search", page.locator(".grid .card").count() == 1)
+    check("ISBN recognised", page.evaluate("[Catalog.isbnOf('978-0-14-143951-8'), Catalog.isbnOf('dune')]") == ["9780141439518", ""])
+    page.click("#tabs >> text=Home"); page.wait_for_selector(".ranked"); page.wait_for_selector(".plate"); page.wait_for_timeout(1200)
+    page.evaluate("document.documentElement.classList.add('still')"); page.screenshot(path=SHOTS / "full.png", full_page=True)
+    check("no stray text on new home", not page.evaluate(JUNK))
     check("no page errors: " + "; ".join(errors), not errors)
     browser.close()
 print("FAILURES:", failed)

@@ -19,6 +19,7 @@ const Catalog = (() => {
       description: (b.summaries || [])[0] || '', popularity: b.download_count,
       // Only copyright === false is public domain (in the USA). null or true: no download.
       file: b.copyright === false && (epub || txt) ? { url: https(epub || txt), ext: epub ? 'epub' : 'txt' } : null,
+      files: b.copyright === false ? [[epub, 'epub'], [txt, 'txt']].filter(x => x[0]).map(x => ({ url: https(x[0]), ext: x[1] })) : [],
       access: b.copyright === false ? 'public-domain' : 'restricted',
       page: `https://www.gutenberg.org/ebooks/${b.id}`
     };
@@ -66,7 +67,7 @@ const Catalog = (() => {
     if (!f) return null;
     return {
       url: `${IA}/download/${encodeURIComponent(m.identifier)}/${f.name.split('/').map(encodeURIComponent).join('/')}`,
-      ext: f.name.split('.').pop().toLowerCase(), size: +f.size || 0, license: m.licenseurl || 'Public domain'
+      ext: f.name.split('.').pop().toLowerCase(), size: +f.size || 0, md5: f.md5 || '', license: m.licenseurl || 'Public domain'
     };
   }
 
@@ -80,8 +81,9 @@ const Catalog = (() => {
     const d = await getJSON(`${GUT}/?${p}`);
     return { books: d.results.map(fromGutendex), more: !!d.next };
   }
-  async function openLibrary({ q, title, author, subject, lang, from, to, page = 1, sort, free }) {
+  async function openLibrary({ q, title, author, subject, lang, from, to, page = 1, sort, free, isbn }) {
     const parts = [];
+    if (isbn) parts.push('isbn:' + isbn);
     if (q) parts.push(q);
     const quote = s => `"${s.replace(/["\\]/g, ' ')}"`;
     if (title) parts.push('title:' + quote(title));
@@ -96,8 +98,8 @@ const Catalog = (() => {
     const d = await getJSON(`${OL}/search.json?${p}`);
     return { books: d.docs.map(fromOpenLibrary), more: page * 20 < d.numFound };
   }
-  async function google({ q, title, author, subject, lang, page = 1 }) {
-    const terms = [q, title && 'intitle:' + title, author && 'inauthor:' + author, subject && 'subject:' + subject].filter(Boolean).join(' ');
+  async function google({ q, title, author, subject, lang, page = 1, isbn }) {
+    const terms = [isbn && 'isbn:' + isbn, q, title && 'intitle:' + title, author && 'inauthor:' + author, subject && 'subject:' + subject].filter(Boolean).join(' ');
     const p = new URLSearchParams({ q: terms || 'subject:fiction', startIndex: (page - 1) * 20, maxResults: 20 });
     if (lang) p.set('langRestrict', lang);
     const key = await Store.setting('googleKey', '');
@@ -116,13 +118,25 @@ const Catalog = (() => {
     }));
   }
 
+  const isbnOf = q => { const s = String(q || '').replace(/[\s-]/g, ''); return /^(97[89]\d{10}|\d{9}[\dXx])$/.test(s) ? s : ''; };
+
+  async function editions(work) {
+    const d = await getJSON(`${OL}/works/${work}/editions.json?limit=12`);
+    return (d.entries || []).map(x => ({
+      title: x.title, publisher: (x.publishers || [])[0], date: x.publish_date, pages: x.number_of_pages,
+      language: x.languages?.[0]?.key.split('/').pop(), isbn: (x.isbn_13 || x.isbn_10 || [])[0], format: x.physical_format
+    }));
+  }
+
   // Search every source; one failing source never hides the others.
   async function search(f) {
+    const isbn = isbnOf(f.isbn || f.q);
+    if (isbn) f = { ...f, q: '', isbn };
     const jobs = [];
     const yearFilter = f.from || f.to;
     const use = s => !f.source || f.source === s;
     // Gutendex has no publication year, title-only or author-only filters.
-    if (use('gutenberg') && !yearFilter) jobs.push(['Project Gutenberg', gutendex({ q: [f.q, f.title, f.author].filter(Boolean).join(' '), topic: f.subject, lang: f.lang, page: f.page })
+    if (use('gutenberg') && !yearFilter && !isbn) jobs.push(['Project Gutenberg', gutendex({ q: [f.q, f.title, f.author].filter(Boolean).join(' '), topic: f.subject, lang: f.lang, page: f.page })
       .then(r => ({ ...r, books: r.books.filter(b => (!f.title || b.title.toLowerCase().includes(f.title.toLowerCase())) && (!f.author || b.authors.join(' ').toLowerCase().includes(f.author.toLowerCase()))) }))]);
     if (use('openlibrary')) jobs.push(['Open Library', openLibrary(f)]);
     if (use('google') && !yearFilter && !f.free) jobs.push(['Google Books', google(f)]);
@@ -174,5 +188,5 @@ const Catalog = (() => {
     'public-domain': 'Free · public domain (US)', open: 'Free · open access', check: 'Availability unverified',
     borrow: 'Borrow', buy: 'Buy', preview: 'Preview', 'free-external': 'Free on Google', restricted: 'In copyright', catalog: 'Catalog only', local: 'Imported'
   };
-  return { search, details, gutendex, openLibrary, openAccess, trending, archiveFile, fromGutendex, fromOpenLibrary, fromGoogle, LABEL, LANGS };
+  return { editions, isbnOf, search, details, gutendex, openLibrary, openAccess, trending, archiveFile, fromGutendex, fromOpenLibrary, fromGoogle, LABEL, LANGS };
 })();

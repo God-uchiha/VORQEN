@@ -301,7 +301,7 @@ const Reader = (() => {
       }
     });
     S.timer = setInterval(async () => {
-      if (document.hidden || (!S.speaking && Date.now() - S.active > 180000)) return;
+      if (!await Store.setting('track', true) || document.hidden || (!S.speaking && Date.now() - S.active > 180000)) return;
       const k = dayKey(), r = await Store.get('stats', k);
       await Store.put('stats', { id: k, seconds: (r?.seconds || 0) + 15 });
     }, 15000);

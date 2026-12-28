@@ -1,7 +1,6 @@
 package app.folio.reader;
 
 import android.app.Activity;
-import android.app.DownloadManager;
 import android.content.*;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -33,13 +32,10 @@ public class MainActivity extends Activity {
     private boolean ttsReady;
     private String pendingBackup;
 
-    private final BroadcastReceiver downloadDone = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { js("window.onDownloadsChanged&&onDownloadsChanged()"); }
-    };
-
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        books = new Books(this);
+        books = Books.get(this);
+        books.onChange = () -> js("window.onDownloadsChanged&&onDownloadsChanged()");
         web = new WebView(this);
         root = new FrameLayout(this);
         root.addView(web);
@@ -79,13 +75,10 @@ public class MainActivity extends Activity {
             });
         });
 
-        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadDone, filter, Context.RECEIVER_EXPORTED);
-        else registerReceiver(downloadDone, filter);
     }
 
     @Override protected void onDestroy() {
-        unregisterReceiver(downloadDone);
+        books.onChange = () -> {};
         if (tts != null) tts.shutdown();
         web.destroy();
         super.onDestroy();
@@ -147,7 +140,19 @@ public class MainActivity extends Activity {
 
     /** Methods visible to the bundled page as window.Android. */
     private class Bridge {
-        @JavascriptInterface public String download(String key, String url, String title, String ext) { return books.download(key, url, title, ext); }
+        @JavascriptInterface public String download(String key, String url, String title, String ext, String md5) {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0)
+                runOnUiThread(() -> requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9));
+            return books.download(key, url, title, ext, md5);
+        }
+        @JavascriptInterface public void pause(String key) { books.pause(key); }
+        @JavascriptInterface public void resume(String key) { books.resume(key); }
+        @JavascriptInterface public String history() { return books.history(); }
+        @JavascriptInterface public void clearHistory() { books.clearHistory(); }
+        @JavascriptInterface public void setWifiOnly(boolean on) { books.setWifiOnly(on); }
+        @JavascriptInterface public void preview(String url) {
+            if (url.startsWith("https://")) runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PreviewActivity.class).putExtra("url", url)));
+        }
         @JavascriptInterface public String downloads() { return books.list(); }
         @JavascriptInterface public void remove(String key) { books.remove(key); }
         @JavascriptInterface public String storage() { return books.storage(); }
