@@ -1,21 +1,22 @@
-# Folio: book discovery and offline reader for Android
+# VORQEN: book discovery and offline reader for Android
 
 ## Get the APK
-Push this folder to a GitHub repository. The "Build APK" action produces `folio-apk` under the run's Artifacts.
+Push this folder to a GitHub repository. The "Build APK" action produces `vorqen-apk` under the run's Artifacts.
 Or open it in Android Studio and run the `app` configuration. Requires Android 8.0+ with an up-to-date System WebView.
 The APK is a debug build; a Play Store release needs your own signing key.
 
 ## Architecture
 - `app/src/main/java`: Android shell (no third-party libraries). `Books` + `Transfer` + `DownloadService` (queue,
-  pause/resume, retry, integrity check), `PreviewActivity` (provider pages inside the app), PDF rendering,
+  pause/resume, retry, integrity check), PDF rendering,
   text to speech, import, backup.
-- `app/src/main/assets/www/js`: `catalog.js`, `store.js` (IndexedDB), `epub.js`, `reader.js`, `views.js`, `motion.js`.
+- `app/src/main/assets/www/js`: `catalog.js`, `store.js` (IndexedDB), `epub.js`, `reader.js`, `views.js`, `motion.js`, `identify.js`.
 
 ## Download rules
 - Project Gutenberg: only when `copyright` is false (public domain in the US; other countries differ).
 - Internet Archive / Open Library: not lending or restricted, file not private, and an open licence,
   public-domain status or Open Library "public" access.
-- Google Books: links out; no direct download.
+- Google Books: metadata only. VORQEN searches the open libraries for a lawful copy instead.
+- VORQEN never opens provider websites. Lending and purchases are therefore not offered.
 - DRM is never bypassed.
 
 ## Tests
@@ -29,7 +30,7 @@ have not been tested on a device, and live catalogs have not been exercised by t
 ## Device test checklist
 1. Download a free EPUB; pause, resume, then turn the network off and on.
 2. Airplane mode: open the book, close the app, reopen at the same place.
-3. Import a PDF. Open "Read preview" and "Borrow" on a book that offers them.
+3. Import a PDF. Open a copyrighted book and check the "Free editions" search.
 4. Read aloud, full screen, backup and restore, each theme, rotate.
 
 ## Not built yet

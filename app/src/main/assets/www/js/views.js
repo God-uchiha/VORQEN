@@ -68,7 +68,7 @@ const App = (() => {
     let trend;
     const trending = () => trend || (trend = Catalog.trending());
     fill(view, 
-      h('header', { class: 'masthead' }, h('small', {}, 'Folio'), h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}${name ? ', ' + name : ''}`)),
+      h('header', { class: 'masthead' }, h('small', {}, 'VORQEN'), h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}${name ? ', ' + name : ''}`)),
       spotlight(async () => (await Catalog.gutendex({ ids: PICKS })).books),
       reading.length ? h('section', {}, h('h2', {}, 'Continue reading'), reading.slice(0, 3).map(b => h('button', { class: 'continue', onclick: () => Reader.open(b.id) }, cover(b),
         h('div', {}, h('b', {}, b.title), h('span', {}, author(b)), h('progress', { value: b.progress || 0, max: 1 }), h('small', {}, Math.round((b.progress || 0) * 100) + '% read'))))) : null,
@@ -127,7 +127,6 @@ const App = (() => {
     run();
   }
 
-  const preview = url => { if (native()) native().preview(url); else openUrl(url); };
   const dlText = d => d.status === 'running' ? `${d.total > 0 ? Math.round(d.bytes / d.total * 100) + '% · ' : ''}${fmtBytes(d.bytes)}${d.speed ? ' · ' + fmtBytes(d.speed) + '/s' : ''}`
     : d.status === 'queued' ? 'In the queue' : d.status === 'done' ? 'On this device · ' + fmtBytes(d.bytes) : d.reason || d.status;
   const bar = d => h('progress', d.total > 0 ? { value: d.bytes, max: d.total } : {});
@@ -142,6 +141,20 @@ const App = (() => {
       el.lastChild.replaceWith(h('div', {}, list.map(x => h('div', { class: 'edition' }, h('b', {}, x.title),
         h('small', {}, [x.publisher, x.date, x.language?.toUpperCase(), x.format, x.pages && x.pages + ' pages', x.isbn && 'ISBN ' + x.isbn].filter(Boolean).join(' · '))))));
     }).catch(() => el.remove());
+    return el;
+  }
+
+  // The user's chosen book has no download: offer lawful copies found elsewhere.
+  function copyFinder(book) {
+    const el = h('section', {}, h('h2', {}, 'Free editions'), h('p', { class: 'muted' }, 'Searching the open libraries…'));
+    const run = () => Catalog.findCopies(book).then(({ copies, failed }) => {
+      fill(el, h('h2', {}, 'Free editions'),
+        copies.map(x => h('button', { class: 'ranked', onclick: () => detail(x) }, cover(x), h('div', {}, h('b', {}, x.title), h('span', {}, [x.file.ext.toUpperCase(), x.language?.toUpperCase(), x.source === 'gutenberg' ? 'Project Gutenberg' : 'Open Library'].filter(Boolean).join(' · '))))),
+        !copies.length && h('p', { class: 'muted' }, failed ? 'Some libraries could not be reached.' : 'None found. If you own a DRM-free EPUB or PDF, you can import it.'),
+        !copies.length && failed && h('button', { onclick: run }, 'Retry'),
+        !copies.length && native() && h('button', { onclick: () => native().pickImport() }, 'Import my copy'));
+    });
+    run();
     return el;
   }
 
@@ -165,9 +178,6 @@ const App = (() => {
       else if (book.file) actions.append(h('button', { class: 'primary', onclick: () => download(book).then(() => paint()) }, `Download ${book.file.ext.toUpperCase()}${book.file.size ? ' · ' + fmtBytes(book.file.size) : ''}`));
       if (book.files?.length > 1 && !dl) actions.append(...book.files.filter(f => f.ext !== book.file.ext).map(f => h('button', { onclick: () => download({ ...book, file: f }).then(() => paint()) }, `Download as ${f.ext.toUpperCase()}`)));
       if (!book.file && loading) actions.append(h('button', { class: 'primary', disabled: true }, 'Checking availability…'));
-      if (book.access === 'borrow') actions.append(h('button', { onclick: () => preview(book.page) }, 'Borrow'));
-      if (book.buy) actions.append(h('button', { onclick: () => preview(book.buy) }, 'Buy'));
-      if (book.preview) actions.append(h('button', { onclick: () => preview(book.preview) }, 'Read preview'));
       actions.append(
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, later: !s.later }); paint(); } }, saved?.later ? '★ Saved' : '☆ Save for later'),
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, finished: !s.finished }); paint(); } }, saved?.finished ? '✓ Completed' : 'Mark completed'),
@@ -180,12 +190,13 @@ const App = (() => {
           await Store.put('books', { ...s, collections: cols }); toast(cols.includes(name) ? 'Added to ' + name : 'Removed from ' + name); paint();
         } }, 'Collections…'));
       actions.append(h('button', { onclick: async () => { const x = await Store.upsertBook(book); await Store.put('books', { ...x, inLibrary: !x.inLibrary }); paint(); } }, saved?.inLibrary ? '✓ In library' : '+ Add to library'));
-      const why = { restricted: 'This edition is in copyright or its status is unknown, so no download is offered.', catalog: 'No legally downloadable copy was found. You can look for it at a library or bookseller.', borrow: 'This book is lent, not given away. Borrowing opens inside Folio and may need a free library account.', 'free-external': 'Google lists this as public domain. You can read it in the preview.' }[book.access];
+      const why = !book.file && !dl && !saved?.ext && !loading && { restricted: 'This edition is in copyright or its status is unknown, so VORQEN cannot download it.', borrow: 'This edition is only lent by libraries, so VORQEN cannot download it.', buy: 'This is a paid edition, so VORQEN cannot download it.', catalog: 'VORQEN found no free, lawful copy of this edition.' }[book.access];
+      const finder = !loading && !book.file && !dl && !saved?.ext ? (sheet._finder ||= copyFinder(book)) : null;
       fill(sheet, h('button', { class: 'close', onclick: closeSheet, 'aria-label': 'Back' }, '←'),
         h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, cover(book)), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
         h('p', { class: 'meta' }, [book.year, book.language?.toUpperCase(), book.rating && `★ ${book.rating.toFixed(1)} (${book.ratings || 0})`].filter(Boolean).join(' · ')),
-        h('span', { class: 'badge' }, book.ext && !book.source ? 'Imported' : Catalog.LABEL[book.access] || 'Catalog only'),
-        why && h('p', { class: 'muted' }, why), book.file?.license && h('p', { class: 'muted' }, 'Licence: ' + book.file.license), actions,
+        h('span', { class: 'badge' }, book.ext && !book.source ? 'Imported' : Catalog.LABEL[book.access] || 'No free copy'),
+        why && h('p', { class: 'muted' }, why), book.file?.license && h('p', { class: 'muted' }, 'Licence: ' + Catalog.licenceName(book.file.license)), actions, finder,
         saved?.collections?.length ? h('p', { class: 'muted' }, 'In: ' + saved.collections.join(', ')) : null,
         h('dl', { class: 'facts' }, [['Genre', (book.subjects || []).slice(0, 3).join(', ')], ['First published', book.year], ['Language', book.language?.toUpperCase()], ['Formats', (book.files?.length ? book.files : book.file ? [book.file] : []).map(f => f.ext.toUpperCase()).join(', ')]].filter(x => x[1]).map(([k, val]) => h('div', {}, h('dt', {}, k), h('dd', {}, String(val))))),
         book.description && h('section', {}, h('h2', {}, 'About this book'), h('p', {}, book.description)),
@@ -194,7 +205,7 @@ const App = (() => {
         book.work && !loading ? (sheet._editions ||= editionList(book.work)) : null,
         book.authors?.[0] && !loading ? (sheet._related ||= shelf('More by ' + book.authors[0], async () => (await Catalog.search({ author: book.authors[0] })).books.filter(x => x.id !== book.id).slice(0, 12))) : null);
     };
-    sheet._related = null; sheet._editions = null;
+    sheet._related = null; sheet._editions = null; sheet._finder = null;
     sheet._paint = () => paint();
     await paint(true);
     book = await Catalog.details(book);
@@ -218,6 +229,7 @@ const App = (() => {
   let libFilter = 'all', libSort = 'recent', libFind = '';
   async function library() {
     const mine = gen;
+    for (const d of downloads()) if (d.status === 'done') await identify(d.key);
     const marked = new Set((await Store.all('notes')).filter(n => n.kind === 'bookmark').map(n => n.book));
     const books = (await Store.all('books')).filter(b => b.inLibrary || b.ext || b.later || b.finished || b.readAt || b.collections?.length || marked.has(b.id));
     const shelves = await Store.setting('shelves', []);
@@ -360,20 +372,22 @@ const App = (() => {
     return false;
   };
   window.appRefresh = () => { if (tab !== 'explore') go(tab, true); };
-  window.onDownloadsChanged = () => {
+  window.onDownloadsChanged = async () => {
+    for (const d of downloads()) if (d.status === 'done') await identify(d.key);
     if (!$('#sheet').hidden) $('#sheet')._paint?.();
     else if (tab === 'downloads' || tab === 'library') go(tab, true);
   };
   window.onSpeechDone = () => Reader.spoken();
   window.onImported = async (key, name, ext) => {
     await Store.upsertBook({ id: key, title: name.replace(/\.(epub|pdf|txt)$/i, ''), authors: [], access: 'local' }, { ext });
-    libFilter = 'downloaded'; toast('Imported'); go('library');
+    await identify(key);
+    libFilter = 'downloaded'; libFind = ''; toast('Imported'); go('library');
   };
   window.onBackupText = async text => {
     try { toast(`Restored ${await Store.restore(text)} books`); await applyUi(); go('profile'); } catch (e) { toast(e.message); }
   };
   window.onNativeError = msg => toast(msg);
 
-  applyUi().then(() => go('home'));
+  applyUi().then(() => go('home')).then(() => Catalog.sync()).catch(() => {});
   return { go, detail };
 })();

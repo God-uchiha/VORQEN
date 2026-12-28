@@ -28,11 +28,11 @@ function fmtBytes(n) {
 }
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-// Open external pages (purchase, lending, preview) in the system browser.
-function openUrl(url) {
-  if (!/^https:\/\//.test(url)) return;
-  if (native()) native().openUrl(url); else window.open(url, '_blank', 'noopener');
-}
+// Provider text often carries links. The app shows words, never addresses.
+const plain = s => String(s || '')
+  .replace(/\[([^\]]*)\]\((?:https?:)?[^)]*\)/g, '$1').replace(/\[([^\]]*)\]\[\d+\]/g, '$1')
+  .replace(/^\s*\[\d+\]:.*$/gm, '').replace(/<[^>]*>/g, '').replace(/https?:\/\/\S+|www\.\S+/g, '')
+  .replace(/\(\s*\)/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
 // Network with timeout, one retry and a small offline cache.
 async function getJSON(url, { ttl = 36e5 } = {}) {

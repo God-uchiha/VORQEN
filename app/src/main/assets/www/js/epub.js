@@ -141,7 +141,10 @@ const Epub = (() => {
       });
     }
     const urls = [];
+    const coverId = tags(opf, 'meta').find(x => x.getAttribute('name') === 'cover')?.getAttribute('content');
+    const coverItem = [...items.values()].find(i => i.props.split(' ').includes('cover-image')) || items.get(coverId);
     return {
+      async cover() { return coverItem && zip.has(coverItem.path) ? new Blob([await zip.bytes(coverItem.path)], { type: coverItem.type }) : null; },
       title: tags(opf, 'title')[0]?.textContent, author: tags(opf, 'creator')[0]?.textContent,
       count: spine.length, toc: toc.length ? toc : spine.map((_, i) => ({ label: 'Section ' + (i + 1), ch: i, depth: 0 })),
       index: path => spine.findIndex(s => s.path === path),

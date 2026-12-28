@@ -150,9 +150,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String history() { return books.history(); }
         @JavascriptInterface public void clearHistory() { books.clearHistory(); }
         @JavascriptInterface public void setWifiOnly(boolean on) { books.setWifiOnly(on); }
-        @JavascriptInterface public void preview(String url) {
-            if (url.startsWith("https://")) runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PreviewActivity.class).putExtra("url", url)));
-        }
         @JavascriptInterface public String downloads() { return books.list(); }
         @JavascriptInterface public void remove(String key) { books.remove(key); }
         @JavascriptInterface public String storage() { return books.storage(); }
@@ -190,12 +187,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void copy(String text) {
             runOnUiThread(() -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                    .setPrimaryClip(ClipData.newPlainText("Folio", text)));
-        }
-        @JavascriptInterface public void openUrl(String url) {
-            if (!url.startsWith("https://")) return;
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-            catch (ActivityNotFoundException e) { js("onNativeError('No browser is installed')"); }
+                    .setPrimaryClip(ClipData.newPlainText("VORQEN", text)));
         }
         @JavascriptInterface public void immersive(boolean on) {
             runOnUiThread(() -> {
@@ -222,7 +214,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void saveBackup(String json) {
             pendingBackup = json;
             pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE, "folio-backup.json"), SAVE_BACKUP);
+                    .putExtra(Intent.EXTRA_TITLE, "vorqen-backup.json"), SAVE_BACKUP);
         }
         @JavascriptInterface public void openBackup() {
             pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_BACKUP);

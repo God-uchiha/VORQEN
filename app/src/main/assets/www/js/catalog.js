@@ -20,8 +20,7 @@ const Catalog = (() => {
       // Only copyright === false is public domain (in the USA). null or true: no download.
       file: b.copyright === false && (epub || txt) ? { url: https(epub || txt), ext: epub ? 'epub' : 'txt' } : null,
       files: b.copyright === false ? [[epub, 'epub'], [txt, 'txt']].filter(x => x[0]).map(x => ({ url: https(x[0]), ext: x[1] })) : [],
-      access: b.copyright === false ? 'public-domain' : 'restricted',
-      page: `https://www.gutenberg.org/ebooks/${b.id}`
+      access: b.copyright === false ? 'public-domain' : 'restricted'
     };
   }
   function fromOpenLibrary(d) {
@@ -35,21 +34,18 @@ const Catalog = (() => {
       year: d.first_publish_year, language: (d.language || []).includes('eng') ? 'eng' : (d.language || []).length === 1 ? d.language[0] : undefined, subjects: (d.subject || []).slice(0, 8),
       rating: d.ratings_average, ratings: d.ratings_count, ia: d.ia || [],
       file: null,
-      access: d.ebook_access === 'public' ? 'check' : d.ebook_access === 'borrowable' ? 'borrow' : 'catalog',
-      page: `${OL}/works/${key}`
+      access: d.ebook_access === 'public' ? 'check' : d.ebook_access === 'borrowable' ? 'borrow' : 'catalog'
     };
   }
   function fromGoogle(v) {
-    const i = v.volumeInfo || {}, a = v.accessInfo || {}, s = v.saleInfo || {};
+    const i = v.volumeInfo || {}, s = v.saleInfo || {};
     return {
       id: 'gb-' + v.id, source: 'google', title: i.title || 'Untitled', authors: i.authors || [],
       cover: https(i.imageLinks?.thumbnail), year: parseInt(i.publishedDate) || undefined, language: i.language,
       subjects: i.categories || [], description: (i.description || '').replace(/<[^>]*>/g, ''),
       rating: i.averageRating, ratings: i.ratingsCount, file: null,
-      // Google download links often need a browser check, so they open on Google.
-      access: a.publicDomain ? 'free-external' : s.saleability === 'FOR_SALE' ? 'buy' : a.viewability !== 'NO_PAGES' ? 'preview' : 'catalog',
-      preview: a.viewability !== 'NO_PAGES' ? https(i.previewLink) : null,
-      buy: https(s.buyLink), page: https(i.infoLink)
+      // Google offers no download we may use inside the app; copies are searched for elsewhere.
+      access: s.saleability === 'FOR_SALE' ? 'buy' : 'catalog'
     };
   }
 
@@ -114,7 +110,7 @@ const Catalog = (() => {
     return d.response.docs.map(x => ({
       id: 'ia-' + x.identifier, source: 'archive', ia: [x.identifier], title: String([].concat(x.title)[0] || x.identifier),
       authors: [].concat(x.creator || []), cover: `${IA}/services/img/${encodeURIComponent(x.identifier)}`,
-      subjects: [], file: null, access: 'check', page: `${IA}/details/${encodeURIComponent(x.identifier)}`
+      subjects: [], file: null, access: 'check'
     }));
   }
 
@@ -126,6 +122,49 @@ const Catalog = (() => {
       title: x.title, publisher: (x.publishers || [])[0], date: x.publish_date, pages: x.number_of_pages,
       language: x.languages?.[0]?.key.split('/').pop(), isbn: (x.isbn_13 || x.isbn_10 || [])[0], format: x.physical_format
     }));
+  }
+
+  const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const mainTitle = t => norm(String(t).split(/[:;(]| - /)[0]);
+  const surname = a => norm(a).split(' ').pop() || '';
+  function sameBook(a, b) {
+    return mainTitle(a.title) === mainTitle(b.title) && (!a.authors?.[0] || b.authors.some(x => norm(x).split(' ').includes(surname(a.authors[0]))));
+  }
+
+  // Look through every downloadable source for a lawful copy of this book.
+  async function findCopies(book) {
+    const title = String(book.title).split(/[:;(]/)[0].trim(), who = book.authors?.[0] || '';
+    const jobs = [
+      gutendex({ q: `${title} ${surname(who)}`.trim() }).then(r => r.books.filter(x => x.file)),
+      openLibrary({ title, author: who, free: true }).then(r => Promise.all(r.books.filter(x => sameBook(book, x)).slice(0, 3).map(details)))
+    ];
+    const done = await Promise.allSettled(jobs);
+    const copies = done.flatMap(r => r.status === 'fulfilled' ? r.value : []).filter(x => x.file && x.id !== book.id && sameBook(book, x));
+    return { copies: copies.slice(0, 6), failed: done.some(r => r.status === 'rejected') };
+  }
+
+  // Every book seen is indexed on the phone, so search still works offline.
+  let indexing = Promise.resolve();
+  function remember(books) {
+    indexing = indexing.then(async () => {
+      const old = (await Store.get('cache', 'local-index'))?.data || [];
+      const map = new Map([...old, ...books].map(b => [b.id, b]));
+      await Store.put('cache', { id: 'local-index', at: Date.now(), data: [...map.values()].slice(-2000) });
+    }).catch(() => {});
+    return indexing;
+  }
+  async function local(f) {
+    const all = (await Store.get('cache', 'local-index'))?.data || [];
+    const has = (hay, needle) => !needle || norm(hay).includes(norm(needle));
+    return all.filter(b => has(`${b.title} ${b.authors.join(' ')} ${(b.subjects || []).join(' ')}`, f.q) && has(b.title, f.title)
+      && has(b.authors.join(' '), f.author) && has((b.subjects || []).join(' '), f.subject) && (!f.free || b.file)).slice(0, 40);
+  }
+  async function sync() {
+    const last = await Store.setting('syncedAt', 0);
+    if (Date.now() - last < 864e5) return;
+    const done = await Promise.allSettled([gutendex({}), gutendex({ page: 2 }), gutendex({ sort: 'descending' })]);
+    const books = done.flatMap(r => r.status === 'fulfilled' ? r.value.books : []);
+    if (books.length) { await remember(books); await Store.set('syncedAt', Date.now()); }
   }
 
   // Search every source; one failing source never hides the others.
@@ -154,6 +193,11 @@ const Catalog = (() => {
       const k = (b.title + '|' + (b.authors[0] || '')).toLowerCase().replace(/[^\p{L}\p{N}|]/gu, '');
       if (!seen.has(k)) { seen.add(k); books.push(b); }
     }
+    if (books.length) remember(books);
+    else if (errors.length && !f.isbn) {
+      const saved = await local(f);
+      if (saved.length) return { books: saved, errors: ['No connection: showing books saved on this phone'], more: false };
+    }
     return { books, errors, more };
   }
 
@@ -167,6 +211,7 @@ const Catalog = (() => {
     }
     if (b.authorKey) jobs.push(getJSON(`${OL}/authors/${b.authorKey}.json`).then(a => { b.authorBio = a.bio?.value || a.bio || ''; }));
     await Promise.allSettled(jobs);
+    b.description = plain(b.description); b.authorBio = plain(b.authorBio);
     if (b.access === 'check') {
       b.file = null;
       let failed = false;
@@ -186,7 +231,11 @@ const Catalog = (() => {
 
   const LABEL = {
     'public-domain': 'Free · public domain (US)', open: 'Free · open access', check: 'Availability unverified',
-    borrow: 'Borrow', buy: 'Buy', preview: 'Preview', 'free-external': 'Free on Google', restricted: 'In copyright', catalog: 'Catalog only', local: 'Imported'
+    borrow: 'Lending only', buy: 'Paid edition', restricted: 'In copyright', catalog: 'No free copy', local: 'Imported'
   };
-  return { editions, isbnOf, search, details, gutendex, openLibrary, openAccess, trending, archiveFile, fromGutendex, fromOpenLibrary, fromGoogle, LABEL, LANGS };
+  const licenceName = v => {
+    const m = /creativecommons\.org\/(?:licenses|publicdomain)\/([a-z-]+)\/?([\d.]*)/.exec(v || '');
+    return !m ? plain(v) || 'Public domain' : m[1] === 'zero' ? 'CC0' : m[1] === 'mark' ? 'Public domain' : `CC ${m[1].toUpperCase()} ${m[2]}`.trim();
+  };
+  return { findCopies, sameBook, remember, local, sync, licenceName, editions, isbnOf, search, details, gutendex, openLibrary, openAccess, trending, archiveFile, fromGutendex, fromOpenLibrary, fromGoogle, LABEL, LANGS };
 })();

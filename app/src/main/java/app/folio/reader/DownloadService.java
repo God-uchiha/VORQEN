@@ -21,7 +21,7 @@ public class DownloadService extends Service {
         nm.createNotificationChannel(new NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW));
         startForeground(1, new Notification.Builder(this, "downloads")
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("Folio is downloading")
+                .setContentTitle("VORQEN is downloading")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true)
                 .build());

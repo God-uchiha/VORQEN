@@ -28,7 +28,7 @@ final class Transfer {
                 c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(20000);
                 c.setReadTimeout(30000);
-                c.setRequestProperty("User-Agent", "Folio/1.1 (book reader)");
+                c.setRequestProperty("User-Agent", "VORQEN/1.2 (book reader)");
                 c.setRequestProperty("Accept-Encoding", "identity");
                 if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
                 int code = c.getResponseCode();

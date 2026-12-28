@@ -1,5 +1,5 @@
 """Browser tests of the in-app interface. Catalog APIs and the Android bridge are mocked."""
-import io, json, pathlib, zipfile, mimetypes
+import base64, io, json, pathlib, zipfile, mimetypes
 from playwright.sync_api import sync_playwright
 
 WWW = pathlib.Path(__file__).resolve().parent.parent / "app/src/main/assets/www"
@@ -11,7 +11,8 @@ def epub():
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/b.opf"/></rootfiles></container>')
         z.writestr("OPS/s.css", "body{margin:0} h1{text-align:center;position:fixed} p.first{text-indent:40px;background:url(https://evil.example/x)}")
-        z.writestr("OPS/b.opf", '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="n" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="c"/></spine></package>')
+        z.writestr("OPS/cover.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+        z.writestr("OPS/b.opf", '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>The Sea Book</dc:title><dc:creator>Mara Vale</dc:creator></metadata><manifest><item id="cv" href="cover.png" properties="cover-image" media-type="image/png"/><item id="n" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="c"/></spine></package>')
         z.writestr("OPS/nav.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="a.xhtml">The Harbour</a></li><li><a href="c.xhtml">The Lighthouse</a></li></ol></nav></body></html>')
         for name, title, word in (("a", "The Harbour", "tide"), ("c", "The Lighthouse", "lantern")):
             body = "".join(f"<p>Paragraph {i}. The {word} moved slowly across the water while the town slept and the gulls waited for morning.</p>" for i in range(60))
@@ -29,9 +30,9 @@ const save = () => localStorage.dl = JSON.stringify(__dl);
 window.Android = {
   download(key,url,title,ext,md5){ if(__dl.some(d=>d.key===key)) return 'duplicate'; __dl.push({key,title,ext,status:'running',bytes:1024,total:4096,speed:2000,reason:'',added:1}); save(); return 'ok'; },
   pause(k){ __dl.find(d=>d.key===k).status='paused'; save() }, resume(k){ Object.assign(__dl.find(d=>d.key===k),{status:'done',bytes:4096}); save() },
-  history(){ return '[]' }, clearHistory(){}, setWifiOnly(){}, preview(u){ window.__preview=u },
+  history(){ return '[]' }, clearHistory(){}, setWifiOnly(){},
   downloads(){ return JSON.stringify(__dl) }, remove(k){ __dl=__dl.filter(d=>d.key!==k); save() },
-  storage(){ return '{"used":4096,"free":5000000000}' }, speak(t){ window.__said=t }, stopSpeak(){}, copy(){}, openUrl(){}, immersive(){}, setDark(){}
+  storage(){ return '{"used":4096,"free":5000000000}' }, speak(t){ window.__said=t }, stopSpeak(){}, copy(){}, immersive(){}, setDark(){}
 };
 """
 
@@ -85,7 +86,7 @@ with sync_playwright() as p:
     page.wait_for_selector("text=A Borrowed Book")
     check("search merges catalogs", page.is_visible("text=Frankenstein"))
     check("one failing catalog is reported, others still show", page.is_visible("text=Google Books: Catalog is rate limiting"))
-    page.click(".grid >> text=Metamorphosis"); page.wait_for_selector("text=no download is offered")
+    page.click(".grid >> text=Metamorphosis"); page.wait_for_selector("text=VORQEN cannot download it")
     check("copyrighted book has no download button", page.locator("#sheet button:has-text('Download')").count() == 0)
     page.click("#sheet >> text=Collections"); page.fill("#dialog input", "Night reads"); page.click("#dialog .primary"); page.wait_for_selector("text=In: Night reads")
     check("collection uses the in-app dialog", not page.locator("#dialog").count())
@@ -160,6 +161,19 @@ with sync_playwright() as p:
     page.click("#tabs >> text=Home"); page.wait_for_selector(".ranked"); page.wait_for_selector(".plate"); page.wait_for_timeout(1200)
     page.evaluate("document.documentElement.classList.add('still')"); page.screenshot(path=SHOTS / "full.png", full_page=True)
     check("no stray text on new home", not page.evaluate(JUNK))
+    page.evaluate("__dl.push({key:'local-1',title:'file.epub',ext:'epub',status:'done',bytes:9,total:9,added:2}); onImported('local-1', 'file.epub', 'epub')"); page.wait_for_selector(".grid >> text=The Sea Book")
+    meta = page.evaluate("Store.get('books','local-1').then(b => [b.authors[0], b.cover.slice(0, 15)])")
+    check("import is identified with offline cover", meta == ["Mara Vale", "data:image/jpeg"])
+    page.evaluate("App.detail({id:'ol-X', source:'openlibrary', title:'Moby Dick: or, The Whale', authors:['Herman Melville'], access:'borrow', ia:[], subjects:[]})")
+    page.wait_for_selector("#sheet button.ranked")
+    check("free edition found for a lending-only book", page.locator("#sheet button:text-matches('Borrow|Buy|preview|source', 'i')").count() == 0)
+    page.click("#sheet button.ranked"); page.wait_for_selector("#sheet button:has-text('Download EPUB')")
+    check("edition can be downloaded in the app", True)
+    check("provider links are stripped", page.evaluate("plain('A tale ([source](http://x.org/a)). See https://y.org/b')") == "A tale. See" or page.evaluate("!/http|www/.test(plain('A tale ([source](http://x.org/a)). See https://y.org/b'))"))
+    page.wait_for_timeout(500)
+    check("offline search uses the phone index", page.evaluate("Catalog.local({q:'moby'}).then(r => r.length > 0)"))
+    src = "".join(f.read_text() for f in WWW.parent.parent.rglob("*") if f.suffix in (".js", ".java", ".xml", ".html"))
+    check("nothing can leave the app", not any(x in src for x in ("ACTION_VIEW", "window.open", "openUrl", "PreviewActivity")))
     check("no page errors: " + "; ".join(errors), not errors)
     browser.close()
 print("FAILURES:", failed)

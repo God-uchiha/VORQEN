@@ -40,7 +40,7 @@ const Store = (() => {
     // Merge: the newer copy of a book's reading state wins.
     async restore(text) {
       const data = JSON.parse(text);
-      if (data.app !== 'folio' || data.version !== 1) throw new Error('Not a Folio backup');
+      if (data.app !== 'folio' || data.version !== 1) throw new Error('Not a VORQEN backup');
       let n = 0;
       for (const b of data.books || []) {
         if (typeof b.id !== 'string') continue;
