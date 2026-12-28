@@ -90,6 +90,7 @@ with sync_playwright() as p:
     page.click("#sheet .close")
     page.click(".grid >> text=Frankenstein"); page.click("#sheet button:has-text('Download EPUB')")
     page.wait_for_selector("#sheet >> text=Read now"); page.screenshot(path=SHOTS / "detail.png")
+    check("book page does not shift sideways", page.evaluate("(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth && s.scrollLeft === 0 })()"))
     check("duplicate download refused", page.evaluate("Android.download('gut-84','u','t','epub')") == "duplicate")
 
     check("no stray null or object text on book page", not page.evaluate(JUNK))

@@ -105,8 +105,8 @@ section{margin-top:30px}
 .spotlight .feature{all:unset;position:relative;display:flex;gap:20px;align-items:center;cursor:pointer;width:100%;opacity:calc(1 - var(--p) * .85);transform:translateY(calc(var(--p) * 30px))}
 .feature .cover{width:128px;flex:none;box-shadow:0 22px 36px -12px #000c;transform:perspective(700px) rotateY(calc(14deg - var(--p) * 28deg))}
 .feature small{font:italic .9rem var(--serif);color:#e8a58f}.feature h2{margin:8px 0;font-size:1.55rem}.feature span{opacity:.8}
-#sheet{--p:0}
-.backdrop{position:absolute;top:0;left:0;right:0;height:340px;max-width:none!important;background:center/cover;filter:blur(30px);opacity:calc(.4 * (1 - var(--p)));transform:translateY(calc(var(--p) * 90px)) scale(1.15);mask-image:linear-gradient(#000 40%,transparent);pointer-events:none}
+#sheet{--p:0;overflow-x:hidden}
+.backdrop{position:absolute;top:0;left:0;right:0;height:340px;max-width:none!important;background:center/cover;filter:blur(30px);opacity:calc(.4 * (1 - var(--p)));transform:translateY(calc(var(--p) * 90px));mask-image:linear-gradient(#000 40%,transparent);pointer-events:none}
 #sheet>*:not(.backdrop){position:relative}
 #sheet .hero{transform:scale(calc(1 - var(--p) * .22)) translateY(calc(var(--p) * 40px));opacity:calc(1 - var(--p) * .5)}
 .free{align-self:flex-start;margin-top:8px;font-size:.66rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
