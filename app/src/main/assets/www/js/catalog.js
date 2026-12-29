@@ -176,7 +176,7 @@ const Catalog = (() => {
     try { data = await getJSON(SHELF, { ttl: 6e4 }); }
     catch (e) { if (/404/.test(e.message)) return []; throw e; }
     return (data.books || []).filter(b => b.title && String(b.url).startsWith(SHELF_FILES) && ['epub', 'pdf', 'txt'].includes(b.ext)).map(b => ({
-      id: String(b.id), source: 'shelf', title: String(b.title), authors: b.authors || [], cover: /^data:image\//.test(b.cover) ? b.cover : null,
+      id: String(b.id), source: 'shelf', title: String(b.title), authors: b.authors || [], cover: /^data:image\/|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(b.cover) ? b.cover : null,
       language: b.language, year: b.year, subjects: b.categories || [], description: plain(b.description), access: 'shelf',
       file: { url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights }
     }));

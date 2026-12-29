@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://covers.openlibrary.org https://archive.org https://*.archive.org; style-src 'self' 'unsafe-inline'; connect-src 'self' https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org; object-src 'none'">
 <title>VORQEN Admin</title>
 <link rel="stylesheet" href="admin.css">
 </head>
@@ -12,6 +12,7 @@
 <div id="toast" role="status"></div>
 <script src="../www/js/util.js"></script>
 <script src="../www/js/epub.js"></script>
+<script src="autofill.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

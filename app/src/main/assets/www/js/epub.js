@@ -154,6 +154,7 @@ const Epub = (() => {
     return {
       async cover() { return coverItem && zip.has(coverItem.path) ? new Blob([await zip.bytes(coverItem.path)], { type: coverItem.type }) : null; },
       meta: {
+        rights: tags(opf, 'rights').map(x => x.textContent).join(' '), sources: [...tags(opf, 'identifier'), ...tags(opf, 'source')].map(x => x.textContent),
         language: tags(opf, 'language')[0]?.textContent, publisher: tags(opf, 'publisher')[0]?.textContent, date: tags(opf, 'date')[0]?.textContent,
         description: tags(opf, 'description')[0]?.textContent, subjects: tags(opf, 'subject').map(x => x.textContent),
         isbn: tags(opf, 'identifier').map(x => x.textContent.replace(/^urn:isbn:|-/gi, '')).find(x => /^(97[89]\d{10}|\d{9}[\dXx])$/.test(x))

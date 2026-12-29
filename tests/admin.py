@@ -36,6 +36,10 @@ window.Admin = {
 """ % SHA
 def route(r):
     u = r.request.url
+    cors = {"Access-Control-Allow-Origin": "*"}
+    if u.startswith("https://openlibrary.org/search.json"):
+        return r.fulfill(headers=cors, json={"docs": [{"key": "/works/OL2W", "title": "Unrelated", "author_name": ["X"]}, {"key": "/works/OL1W", "title": "The Quiet Art", "author_name": ["Jon Reed"], "first_publish_year": 1998, "language": ["ger", "eng"], "subject": ["Success"]}]})
+    if u == "https://openlibrary.org/works/OL1W.json": return r.fulfill(headers=cors, json={"description": {"value": "About quiet. https://x.example"}})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
     if path.startswith("files/"): return r.fulfill(body=epub())
@@ -59,5 +63,11 @@ with sync_playwright() as p:
     check("book is published to the shelf", page.evaluate("__shelf.books[0].title") == "Night Poems")
     page.click("button:has-text('Published')"); page.click("text=Unpublish"); page.click("text=Tap again to remove"); page.wait_for_selector("text=No books yet")
     check("unpublish removes the listing and the file", page.evaluate("__shelf.books.length === 0 && __log.includes('DELETE /releases/assets/1')"))
+    page.evaluate("onPicked([{ id: '%s', name: 'The_Quiet-Art Jon Reed (site).pdf', ext: 'pdf', size: 900 }])" % ("c" * 64)); page.wait_for_selector("text=Details filled")
+    got = page.evaluate("[...document.querySelectorAll('.card input, .card textarea, .card select')].map(i => i.value)")
+    check("a PDF is filled from the catalog " + str(got), got[:5] == ["The Quiet Art", "Jon Reed", "Self development", "en", "1998"] and "About quiet." in got and "http" not in " ".join(got))
+    check("rights are never guessed", page.evaluate("document.querySelector('.card select').value") == "")
+    pd = page.evaluate("Autofill.rights({ rights: 'Public domain in the USA.', sources: ['http://www.gutenberg.org/1342'] })")
+    check("Gutenberg files state their rights", pd.get("rights") == "public-domain" and "#1342" in pd.get("note", ""))
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)

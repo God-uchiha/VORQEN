@@ -63,20 +63,25 @@ async function shrink(blob) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.75);
 }
+async function lookUp(d) {
+  try { d.info = await Autofill.fill(d, guessCategory) ? 'Details filled. Check them before you publish.' : 'Not found online. Correct the title or author, then tap Fill details.'; }
+  catch { d.info = 'Could not look it up. Check your internet, then tap Fill details.'; }
+}
 async function describe(file) {
-  const d = { ...file, title: file.name.replace(/\.(epub|pdf|txt)$/i, '').replace(/[_-]+/g, ' '), author: '', category: '', language: '', year: '', isbn: '', publisher: '', description: '', cover: '', rights: '', note: '' };
-  if (file.ext !== 'epub') return d;
-  try {
+  const d = { ...file, title: Autofill.fromName(file.name), fromName: true, author: '', category: '', language: '', year: '', isbn: '', publisher: '', description: '', cover: '', rights: '', note: '' };
+  if (file.ext === 'epub') try {
     const book = await Epub.load(await (await fetch('/files/' + file.id)).arrayBuffer());
     const m = book.meta || {};
-    Object.assign(d, { title: book.title?.trim() || d.title, author: book.author?.trim() || '', language: m.language || '', year: (/\d{4}/.exec(m.date || '') || [''])[0], isbn: m.isbn || '', publisher: m.publisher || '', description: (m.description || '').replace(/<[^>]*>/g, '').slice(0, 1500), category: guessCategory(m.subjects || []) });
+    Object.assign(d, Autofill.rights(m), { fromName: !book.title?.trim(), title: book.title?.trim() || d.title, author: book.author?.trim() || '', language: m.language || '', year: (/\d{4}/.exec(m.date || '') || [''])[0], isbn: m.isbn || '', publisher: m.publisher || '', description: (m.description || '').replace(/<[^>]*>/g, '').slice(0, 1500), category: guessCategory(m.subjects || []) });
     const art = await book.cover();
     if (art) d.cover = await shrink(art).catch(() => '');
   } catch (e) { d.error = e.message; }
+  await lookUp(d);
   return d;
 }
 window.onPickError = msg => toast(msg);
 window.onPicked = async files => {
+  toast('Reading the book and looking up details…');
   for (const f of files) {
     if (shelf.some(b => b.sha256 === f.id)) { toast(f.name + ' is already published'); Admin.discard(f.id); continue; }
     if (!drafts.some(d => d.id === f.id)) drafts.push(await describe(f));
@@ -111,13 +116,14 @@ const form = b => [field(b, 'title', 'Title'), field(b, 'author', 'Author'), fie
 const rightsFields = b => [h('label', {}, 'Right to share', h('select', { onchange: e => { b.rights = e.target.value; } }, RIGHTS.map(([v, l]) => h('option', { value: v, selected: b.rights === v }, l)))), field(b, 'note', 'Source, licence or who gave permission')];
 
 function draftCard(d) {
-  const status = h('p', { class: 'muted' }, d.error || ''), bar = h('progress', { max: 100, value: 0, hidden: true });
+  const status = h('p', { class: 'muted' }, d.error || d.info || ''), bar = h('progress', { max: 100, value: 0, hidden: true });
   const go = h('button', { class: 'primary', onclick: async () => {
     go.disabled = true; bar.hidden = false; status.textContent = 'Publishing…';
     try { await publish(d, p => { bar.value = p; }); toast('Published'); render(); }
     catch (e) { status.textContent = e.message; go.disabled = false; bar.hidden = true; }
   } }, 'Publish');
   return h('div', { class: 'card' }, head(d, `${d.ext.toUpperCase()} · ${fmtBytes(d.size)}`), form(d), rightsFields(d), bar, status,
+    h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Looking up…'; d.fromName = false; await lookUp(d); render(); } }, 'Fill details'),
     h('div', { class: 'row' }, h('button', { onclick: () => { Admin.discard(d.id); drafts = drafts.filter(x => x !== d); render(); } }, 'Reject'), go));
 }
 function bookCard(b) {
