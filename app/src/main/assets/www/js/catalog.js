@@ -6,6 +6,7 @@ const Catalog = (() => {
   const IA = 'https://archive.org';
   const GB = 'https://www.googleapis.com/books/v1/volumes';
   const LANGS = { en: 'eng', fr: 'fre', de: 'ger', es: 'spa', it: 'ita', pt: 'por', nl: 'dut', ru: 'rus', zh: 'chi', ja: 'jpn', hi: 'hin', ta: 'tam', bn: 'ben', ar: 'ara', la: 'lat' };
+  const tidy = t => String(t || '').replace(/\s*:?\s*\$b\s*/g, ': ').trim();
   const https = u => u ? u.replace(/^http:/, 'https:') : u;
   const flip = name => { const p = name.split(', '); return p.length > 1 ? p.slice(1).join(' ') + ' ' + p[0] : name; };
 
@@ -14,7 +15,7 @@ const Catalog = (() => {
     const find = prefix => Object.entries(f).find(([k, u]) => k.startsWith(prefix) && !u.endsWith('.zip'))?.[1];
     const epub = find('application/epub+zip'), txt = find('text/plain');
     return {
-      id: 'gut-' + b.id, source: 'gutenberg', title: b.title, authors: (b.authors || []).map(a => flip(a.name)),
+      id: 'gut-' + b.id, source: 'gutenberg', title: tidy(b.title), authors: (b.authors || []).map(a => flip(a.name)),
       cover: https(find('image/jpeg')), language: (b.languages || [])[0], subjects: (b.subjects || []).slice(0, 8),
       description: (b.summaries || [])[0] || '', popularity: b.download_count,
       // Only copyright === false is public domain (in the USA). null or true: no download.

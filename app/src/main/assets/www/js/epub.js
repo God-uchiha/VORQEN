@@ -36,18 +36,26 @@ const Epub = (() => {
   const OK = new Set('p div span h1 h2 h3 h4 h5 h6 em i strong b u s sub sup small big blockquote pre code br hr ul ol li dl dt dd table thead tbody tr td th caption figure figcaption img a section article aside header footer nav cite q abbr'.split(' '));
   const DROP = new Set('script style head title iframe object embed form input button textarea select link meta video audio'.split(' '));
 
-  // Only layout and type survive: no remote loads, imports or overlays.
+  // Only typography survives. Anything that sizes or positions boxes would break a phone screen.
+  const TYPE = /^(font-(family|style|weight|variant.*|size)|text-(align.*|indent|transform|decoration.*)|letter-spacing|vertical-align|list-style.*|margin-(top|bottom))$/;
   function safeStyle(style) {
-    for (const p of [...style]) if (/url\(|expression|image-set/i.test(style.getPropertyValue(p)) || p === 'position' || p === 'z-index') style.removeProperty(p);
+    for (const p of [...style]) {
+      const v = style.getPropertyValue(p);
+      const fixed = /\d(px|pt|pc|cm|mm|in|vw|vh)\b/i.test(v); // would ignore the reader's font size
+      const hanging = p === 'text-indent' && v.trim().startsWith('-');
+      if (!TYPE.test(p) || /url\(|expression/i.test(v) || hanging || (fixed && p === 'font-size') || (p.startsWith('margin') && v.trim().startsWith('-'))) style.removeProperty(p);
+    }
     return style.cssText;
   }
+  // Book classes and ids get their own namespace so they can never pick up the app's styles.
+  const namespace = sel => sel.replace(/\.(-?[A-Za-z_][\w-]*)/g, '.bk-$1').replace(/#(-?[A-Za-z_][\w-]*)/g, '#b-$1');
   function scopeRules(rules) {
     let out = '';
     for (const r of rules) {
       if (r instanceof CSSStyleRule) {
         const sel = r.selectorText.split(/,(?![^(]*\))/).map(s => {
           s = s.trim().replace(/^(html|body|:root)\b[^\s>+~]*(\s+body\b[^\s>+~]*)?/i, '');
-          return '#content' + (s && !/^[\s>+~]/.test(s) ? ' ' : '') + s;
+          return '#content' + (s && !/^[\s>+~]/.test(s) ? ' ' : '') + namespace(s);
         }).join(',');
         out += `${sel}{${safeStyle(r.style)}}`;
       } else if (r instanceof CSSMediaRule) out += `@media ${r.conditionText}{${scopeRules(r.cssRules)}}`;
@@ -89,7 +97,7 @@ const Epub = (() => {
     if (tag === 'image') tag = 'img'; // SVG cover pages
     const el = document.createElement(OK.has(tag) ? tag : 'span');
     if (node.id) { el.dataset.anchor = node.id; el.id = 'b-' + node.id; }
-    if (node.getAttribute('class')) el.className = node.getAttribute('class');
+    if (node.getAttribute('class')) el.className = node.getAttribute('class').trim().split(/\s+/).map(c => 'bk-' + c).join(' ');
     if (node.getAttribute('style')) { const probe = document.createElement('i').style; probe.cssText = node.getAttribute('style'); el.style.cssText = safeStyle(probe); }
     if (tag === 'img') {
       const src = node.getAttribute('src') || node.getAttribute('href') || node.getAttribute('xlink:href');

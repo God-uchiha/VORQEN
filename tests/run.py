@@ -101,7 +101,7 @@ with sync_playwright() as p:
     check("no stray null or object text on book page", not page.evaluate(JUNK))
     page.click("#sheet >> text=Read now"); page.wait_for_selector("#content >> text=Paragraph 0.")
     check("EPUB renders", page.is_visible("#content h1:has-text('The Harbour')"))
-    st = page.evaluate("(() => [getComputedStyle(document.querySelector('#content h1')).textAlign, getComputedStyle(document.querySelector('#content p.first')).textIndent, getComputedStyle(document.querySelector('#content h1')).position, document.querySelector('#reader style').textContent.includes('evil')])()")
+    st = page.evaluate("(() => [getComputedStyle(document.querySelector('#content h1')).textAlign, getComputedStyle(document.querySelector('#content p.bk-first')).textIndent, getComputedStyle(document.querySelector('#content h1')).position, document.querySelector('#reader style').textContent.includes('evil')])()")
     check(f"original book styling kept, unsafe parts dropped {st}", st == ["center", "40px", "static", False])
     check("book scripts are stripped", page.evaluate("window.pwned === undefined"))
     page.screenshot(path=SHOTS / "reader.png")

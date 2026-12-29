@@ -31,6 +31,14 @@ public class MainActivity extends Activity {
     private TextToSpeech tts;
     private boolean ttsReady;
     private String pendingBackup;
+    private boolean darkBars, fullScreen;
+
+    /** One place decides the system bars, so full screen and theme never overwrite each other. */
+    private void applySystemBars() {
+        int flags = darkBars ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (fullScreen) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -191,8 +199,8 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void immersive(boolean on) {
             runOnUiThread(() -> {
-                getWindow().getDecorView().setSystemUiVisibility(on ? View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
+                fullScreen = on;
+                applySystemBars();
                 if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 root.requestApplyInsets();
@@ -201,9 +209,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setDark(boolean dark) {
             runOnUiThread(() -> {
                 root.setBackgroundColor(Color.parseColor(dark ? "#131110" : "#f6f1e8"));
-                View d = getWindow().getDecorView();
-                int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                d.setSystemUiVisibility(dark ? d.getSystemUiVisibility() & ~light : d.getSystemUiVisibility() | light);
+                darkBars = dark;
+                applySystemBars();
             });
         }
 
