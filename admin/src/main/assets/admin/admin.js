@@ -64,7 +64,7 @@ async function shrink(blob) {
   return c.toDataURL('image/jpeg', 0.75);
 }
 async function lookUp(d) {
-  try { d.info = await Autofill.fill(d, guessCategory) ? 'Details filled. Check them before you publish.' : 'Not found online. Correct the title or author, then tap Fill details.'; }
+  try { d.info = await Autofill.fill(d, guessCategory) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : 'Not found online. Correct the title or author, then tap Fill details.'; }
   catch { d.info = 'Could not look it up. Check your internet, then tap Fill details.'; }
 }
 async function describe(file) {

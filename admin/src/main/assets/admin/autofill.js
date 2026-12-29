@@ -37,6 +37,20 @@ const Autofill = (() => {
     return url;
   }
 
+  // ISBN and publisher belong to one printing, so take both from the same edition.
+  async function edition(d, key) {
+    if (d.isbn && d.publisher) return;
+    const all = (await get(`${OL}${key}/editions.json?limit=50`).catch(() => null))?.entries || [];
+    const isbn = e => e.isbn_13?.[0] || e.isbn_10?.[0] || '';
+    const lang = e => LANG[e.languages?.[0]?.key?.split('/').pop()];
+    const score = e => (lang(e) === (d.language || 'en') ? 4 : 0) + (d.year && String(e.publish_date).includes(d.year) ? 2 : 0) + (isbn(e) && e.publishers?.length ? 1 : 0);
+    const best = d.isbn ? all.find(e => [...e.isbn_13 || [], ...e.isbn_10 || []].includes(d.isbn))
+      : all.filter(e => isbn(e) && (lang(e) || 'en') === (d.language || 'en')).sort((x, y) => score(y) - score(x))[0];
+    if (!best) return;
+    if (!d.isbn) { d.isbn = isbn(best); d.guessedEdition = true; }
+    if (!d.publisher) d.publisher = best.publishers?.[0] || '';
+  }
+
   async function fill(d, categorise) {
     const hit = await find(d.title, d.author, d.isbn);
     if (!hit) return false;
@@ -49,6 +63,7 @@ const Autofill = (() => {
     put('language', (hit.language || []).includes('eng') ? 'en' : LANG[hit.language?.[0]]);
     const work = /^\/works\/OL\d+W$/.test(hit.key) && await get(`${OL}${hit.key}.json`).catch(() => null);
     put('description', plain(work?.description?.value || work?.description || '').split(/\n-{3,}/)[0].trim().slice(0, 1500));
+    if (work) await edition(d, hit.key);
     if (!d.cover && hit.cover_i) d.cover = await cover(hit.cover_i);
     return true;
   }
