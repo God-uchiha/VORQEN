@@ -1,6 +1,6 @@
 'use strict';
 const view = $('#view');
-const RELEASE_BASE = 'https://github.com/God-uchiha/folio/releases/download/shelf/';
+const RELEASE_BASE = 'https://github.com/God-uchiha/VORQEN/releases/download/shelf/';
 const RIGHTS = [['', 'Choose why you may share it'], ['public-domain', 'Public domain'], ['cc', 'Creative Commons'], ['open-access', 'Open access'], ['own', 'I wrote it'], ['permission', 'Written permission or licence']];
 const CATEGORIES = { Fiction: /fiction|novel|stories/i, Mystery: /myster|detective|crime/i, 'Science fiction': /science fiction/i, Fantasy: /fantasy|fairy/i, Romance: /romance|love stor/i, History: /histor/i, Philosophy: /philosoph/i, Poetry: /poetry|poems/i, Biography: /biograph|memoir/i, Science: /^science|physics|biology|mathematic/i, Children: /juvenile|children/i, Business: /business|econom|management/i, 'Self development': /self-help|success|conduct of life/i };
 
@@ -147,7 +147,7 @@ function bookCard(b) {
 function signIn() {
   const input = h('input', { type: 'password', placeholder: 'Paste your GitHub key', autocomplete: 'off' });
   fill(view, h('h1', {}, 'VORQEN Admin'), h('p', {}, 'Sign in with a GitHub key that only you have.'),
-    h('p', { class: 'muted' }, 'On github.com: Settings → Developer settings → Fine-grained tokens. Choose only the folio repository, and set Contents to Read and write.'),
+    h('p', { class: 'muted' }, 'On github.com: Settings → Developer settings → Fine-grained tokens. Choose only the VORQEN repository, and set Contents to Read and write.'),
     input, h('button', { class: 'primary wide', onclick: async () => {
       if (!input.value.trim()) return;
       const r = Admin.signIn(input.value);

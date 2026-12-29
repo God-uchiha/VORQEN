@@ -28,7 +28,7 @@ import javax.crypto.spec.GCMParameterSpec;
 /** Owner tool. It can change the shelf only with the owner's GitHub token, which GitHub verifies. */
 public class AdminActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
-    private static final String REPO = "/repos/God-uchiha/folio";
+    private static final String REPO = "/repos/God-uchiha/VORQEN";
     private WebView web;
     private File uploads;
 

@@ -169,8 +169,8 @@ const Catalog = (() => {
   }
 
   // Books the owner publishes with VORQEN Admin. Only files from that release are accepted.
-  const SHELF = 'https://raw.githubusercontent.com/God-uchiha/folio/main/shelf.json';
-  const SHELF_FILES = 'https://github.com/God-uchiha/folio/releases/download/shelf/';
+  const SHELF = 'https://raw.githubusercontent.com/God-uchiha/VORQEN/main/shelf.json';
+  const SHELF_FILES = 'https://github.com/God-uchiha/VORQEN/releases/download/shelf/';
   async function shelf() {
     let data;
     try { data = await getJSON(SHELF, { ttl: 6e4 }); }

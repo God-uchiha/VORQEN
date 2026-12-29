@@ -44,7 +44,7 @@ def route(r):
         f = WWW / path
         return r.fulfill(body=f.read_bytes(), content_type=mimetypes.guess_type(path)[0]) if f.is_file() else r.fulfill(status=404)
     def js(d): r.fulfill(body=json.dumps(d), content_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
-    if "shelf.json" in u: return js({"books": [{"id": "vq-1", "title": "Owner Book", "authors": ["Me"], "ext": "epub", "size": 9, "sha256": "a"*64, "url": "https://github.com/God-uchiha/folio/releases/download/shelf/" + "a"*64 + ".epub", "categories": ["Poetry"], "rights": "own"}, {"id": "vq-2", "title": "Foreign File", "ext": "epub", "url": "https://evil.example/x.epub"}]})
+    if "shelf.json" in u: return js({"books": [{"id": "vq-1", "title": "Owner Book", "authors": ["Me"], "ext": "epub", "size": 9, "sha256": "a"*64, "url": "https://github.com/God-uchiha/VORQEN/releases/download/shelf/" + "a"*64 + ".epub", "categories": ["Poetry"], "rights": "own"}, {"id": "vq-2", "title": "Foreign File", "ext": "epub", "url": "https://evil.example/x.epub"}]})
     if "gutendex.com" in u: return js({"results": BOOKS, "next": None})
     if "openlibrary.org/search.json" in u: return js({"numFound": 1, "docs": [{"key": "/works/OL1W", "title": "A Borrowed Book", "author_name": ["A. Writer"], "ebook_access": "borrowable"}]})
     if "trending" in u: return js({"works": [{"key": "/works/OL2W", "title": "A Trending Title", "author_name": ["New Author"]}]})
