@@ -222,7 +222,7 @@ public class AdminActivity extends Activity {
         String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
         if (!ext.matches("epub|pdf|txt")) throw new IOException(name + ": only EPUB, PDF and TXT");
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        File temp = File.createTempFile("in", ".tmp", uploads);
+        File temp = File.createTempFile("book", ".tmp", uploads);
         long size = 0;
         try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(temp)) {
             byte[] buf = new byte[65536];
