@@ -171,13 +171,30 @@ const Catalog = (() => {
   // Books the owner publishes with VORQEN Admin. Only files from that release are accepted.
   const SHELF = 'https://raw.githubusercontent.com/God-uchiha/VORQEN/main/shelf.json';
   const SHELF_FILES = 'https://github.com/God-uchiha/VORQEN/releases/download/shelf/';
+  // GitHub's API shows a new book at once; the plain file address lags by some minutes but has no hourly limit.
+  const SHELF_NOW = 'https://api.github.com/repos/God-uchiha/VORQEN/contents/shelf.json?ref=main';
+  async function shelfData() {
+    const cached = await Store.get('cache', SHELF_NOW);
+    if (cached && Date.now() - cached.at < 3e4) return cached.data;
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), 15000);
+    try {
+      const r = await fetch(SHELF_NOW, { signal: c.signal, cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } });
+      if (r.ok) {
+        const data = await r.json();
+        await Store.put('cache', { id: SHELF_NOW, at: Date.now(), data });
+        return data;
+      }
+    } catch { /* offline or limited: use the plain file or the last copy */ } finally { clearTimeout(timer); }
+    try { return await getJSON(SHELF, { ttl: 6e4 }); }
+    catch (e) { if (cached) return cached.data; throw e; }
+  }
   async function shelf() {
     let data;
-    try { data = await getJSON(SHELF, { ttl: 6e4 }); }
+    try { data = await shelfData(); }
     catch (e) { if (/404/.test(e.message)) return []; throw e; }
     return (data.books || []).filter(b => b.title && String(b.url).startsWith(SHELF_FILES) && ['epub', 'pdf', 'txt'].includes(b.ext)).map(b => ({
       id: String(b.id), source: 'shelf', title: String(b.title), authors: b.authors || [], cover: /^data:image\/|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(b.cover) ? b.cover : null,
-      language: b.language, year: b.year, subjects: b.categories || [], description: plain(b.description), access: 'shelf',
+      language: b.language, year: b.year, added: b.added, subjects: b.categories || [], description: plain(b.description), access: 'shelf',
       file: { url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights }
     }));
   }

@@ -2,7 +2,7 @@
 const view = $('#view');
 const RELEASE_BASE = 'https://github.com/God-uchiha/VORQEN/releases/download/shelf/';
 const RIGHTS = [['', 'Choose why you may share it'], ['public-domain', 'Public domain'], ['cc', 'Creative Commons'], ['open-access', 'Open access'], ['own', 'I wrote it'], ['permission', 'Written permission or licence']];
-const CATEGORIES = { Fiction: /fiction|novel|stories/i, Mystery: /myster|detective|crime/i, 'Science fiction': /science fiction/i, Fantasy: /fantasy|fairy/i, Romance: /romance|love stor/i, History: /histor/i, Philosophy: /philosoph/i, Poetry: /poetry|poems/i, Biography: /biograph|memoir/i, Science: /^science|physics|biology|mathematic/i, Children: /juvenile|children/i, Business: /business|econom|management/i, 'Self development': /self-help|success|conduct of life/i };
+const CATEGORIES = { 'War & Strategy': /military|strateg|art of war|warfare/i, Fiction: /fiction|novel|stories/i, Mystery: /myster|detective|crime/i, 'Science fiction': /science fiction/i, Fantasy: /fantasy|fairy/i, Romance: /romance|love stor/i, History: /histor/i, Philosophy: /philosoph/i, Poetry: /poetry|poems/i, Biography: /biograph|memoir/i, Science: /^science|physics|biology|mathematic/i, Children: /juvenile|children/i, Business: /business|econom|management/i, 'Self development': /self-help|success|conduct of life/i };
 
 // ---- GitHub, through the native bridge (the page never sees the token) ----
 const waiting = new Map();
@@ -56,12 +56,18 @@ async function release() {
 
 // ---- drafts ----
 let drafts = [], shelf = [], tab = 'books';
-const guessCategory = subjects => Object.keys(CATEGORIES).filter(k => subjects.some(s => CATEGORIES[k].test(s))).join(', ');
+// The two categories the book's subjects point to most, strongest first. The first one is its shelf in VORQEN.
+const guessCategory = (subjects, title = '') => {
+  const all = subjects.map(s => s.replace(/non.?fiction/ig, ''));
+  const score = Object.entries(CATEGORIES).map(([k, re]) => [k, all.filter(s => re.test(s)).length + (re.test(title) ? 3 : 0)]).filter(x => x[1]);
+  score.sort((a, b) => (a[0] === 'Fiction') - (b[0] === 'Fiction') || b[1] - a[1]);
+  return score.slice(0, 2).map(x => x[0]).join(', ');
+};
 async function shrink(blob) {
-  const img = await createImageBitmap(blob), w = Math.min(240, img.width);
+  const img = await createImageBitmap(blob), w = Math.min(420, img.width);
   const c = h('canvas', { width: w, height: Math.round(img.height * w / img.width) });
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.75);
+  return c.toDataURL('image/jpeg', 0.86);
 }
 async function lookUp(d, chosen) {
   try { d.info = await Autofill.fill(d, guessCategory, chosen) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : d.options?.length ? 'Which book is it? Tap one below.' : 'Not found online. Type the book name in Title, then tap Fill details.'; }
@@ -72,7 +78,7 @@ async function describe(file) {
   if (file.ext === 'epub') try {
     const book = await Epub.load(await (await fetch('/files/' + file.id)).arrayBuffer());
     const m = book.meta || {};
-    Object.assign(d, Autofill.rights(m), { fromName: !book.title?.trim(), title: book.title?.trim() || d.title, author: book.author?.trim() || '', language: m.language || '', year: (/\d{4}/.exec(m.date || '') || [''])[0], isbn: m.isbn || '', publisher: m.publisher || '', description: (m.description || '').replace(/<[^>]*>/g, '').slice(0, 1500), category: guessCategory(m.subjects || []) });
+    Object.assign(d, Autofill.rights(m), { fromName: !book.title?.trim(), title: book.title?.trim() || d.title, author: book.author?.trim() || '', language: m.language || '', year: (/\d{4}/.exec(m.date || '') || [''])[0], isbn: m.isbn || '', publisher: m.publisher || '', description: (m.description || '').replace(/<[^>]*>/g, '').slice(0, 1500), category: guessCategory(m.subjects || [], book.title || '') });
     const art = await book.cover();
     if (art) d.cover = await shrink(art).catch(() => '');
   } catch (e) { d.error = e.message; }

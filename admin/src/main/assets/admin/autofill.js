@@ -45,7 +45,7 @@ const Autofill = (() => {
   }
   async function cover(id) {
     const url = `https://covers.openlibrary.org/b/id/${id}-M.jpg`;
-    try { const r = await fetch(url); if (r.ok) return await shrink(await r.blob()); } catch { /* keep the address instead */ }
+    try { const r = await fetch(url.replace('-M.', '-L.')); if (r.ok) return await shrink(await r.blob()); } catch { /* keep the address instead */ }
     return url;
   }
 
@@ -73,7 +73,7 @@ const Autofill = (() => {
     if (d.fromName) { d.title = hit.title; d.fromName = false; }
     put('author', (hit.author_name || []).slice(0, 3).join(', '));
     put('year', hit.first_publish_year);
-    put('category', categorise(hit.subject || []));
+    put('category', categorise(hit.subject || [], hit.title));
     put('language', (hit.language || []).includes('eng') ? 'en' : LANG[hit.language?.[0]]);
     const work = /^\/works\/OL\d+W$/.test(hit.key) && await get(`${OL}${hit.key}.json`).catch(() => null);
     put('description', plain(work?.description?.value || work?.description || '').split(/\n-{3,}/)[0].trim().slice(0, 1500));

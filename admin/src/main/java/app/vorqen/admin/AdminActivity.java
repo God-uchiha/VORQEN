@@ -168,7 +168,7 @@ public class AdminActivity extends Activity {
                     long sent = 0;
                     int shown = -1;
                     try (InputStream in = new FileInputStream(f); OutputStream o = c.getOutputStream()) {
-                        byte[] buf = new byte[32768];
+                        byte[] buf = new byte[262144];
                         for (int n; (n = in.read(buf)) > 0; ) {
                             o.write(buf, 0, n);
                             sent += n;
@@ -228,7 +228,7 @@ public class AdminActivity extends Activity {
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) {
                 size += n;
-                if (size > 300_000_000L) { temp.delete(); throw new IOException(name + " is over 300 MB"); }
+                if (size > 1_000_000_000L) { temp.delete(); throw new IOException(name + " is over 1 GB"); }
                 digest.update(buf, 0, n);
                 out.write(buf, 0, n);
             }

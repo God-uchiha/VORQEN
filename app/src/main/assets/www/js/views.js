@@ -29,14 +29,42 @@ const App = (() => {
     return el;
   }
 
+  // The owner's books: one spine per category, standing on a shelf.
+  let libraryPick = 'All', reloadLibrary = null;
+  function ownerShelf() {
+    const body = h('div'), el = h('section', { class: 'library', hidden: true }, h('h2', {}, 'The VORQEN Library'), h('p', { class: 'muted' }, 'Chosen and published by VORQEN'), body);
+    const ledge = books => h('div', { class: 'ledge' }, h('div', { class: 'row-scroll' }, books.map(card)));
+    let books = [], seen = '';
+    function draw() {
+      const groups = new Map();
+      books.forEach(b => { const k = b.subjects[0] || 'More books'; groups.set(k, [...groups.get(k) || [], b]); });
+      if (!groups.has(libraryPick)) libraryPick = 'All';
+      const spines = [['All', books.length], ...[...groups].map(([k, l]) => [k, l.length])];
+      fill(body,
+        h('div', { class: 'spines' }, spines.map(([k, n], i) => h('button', { class: k === libraryPick ? 'on' : '', 'aria-label': `${k}, ${n} books`, style: `--hue:${(i * 53 + 12) % 360};--tall:${132 + (i * 29) % 34}px`, onclick: () => { libraryPick = k; draw(); } }, h('span', {}, k), h('small', {}, String(n))))),
+        libraryPick === 'All' ? [...groups].map(([k, l]) => [h('h3', {}, k), ledge(l)]) : grid(groups.get(libraryPick)));
+      Motion.scan(el.parentNode);
+    }
+    const run = () => Catalog.shelf().then(list => {
+      const next = list.map(b => b.id + b.title + b.subjects).join();
+      el.hidden = !list.length;
+      if (next !== seen) { seen = next; books = list; draw(); }
+    }).catch(e => { if (!books.length) { el.hidden = false; fill(body, h('div', { class: 'error' }, e.message, h('button', { onclick: run }, 'Retry'))); } });
+    reloadLibrary = () => el.isConnected && run();
+    run();
+    return el;
+  }
+  // New books appear when the owner comes back to the app.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'home') reloadLibrary?.(); });
+
   // Large featured book that drifts and fades as you scroll.
   function spotlight(load) {
     const el = h('div', { class: 'spotlight', hidden: true });
     load().then(list => {
-      const b = list[new Date().getDate() % list.length];
+      const b = list.fresh ? list[0] : list[new Date().getDate() % list.length];
       if (!b) return;
       el.append(h('div', { class: 'glow', style: b.cover ? `background-image:url("${encodeURI(b.cover)}")` : '' }),
-        h('button', { class: 'feature', onclick: () => detail(b) }, cover(b), h('div', {}, h('small', {}, 'Tonight\'s feature'), h('h2', {}, b.title), h('span', {}, author(b)))));
+        h('button', { class: 'feature', onclick: () => detail(b) }, cover(b), h('div', {}, h('small', {}, list.fresh ? 'Just added to VORQEN' : 'Tonight\'s feature'), h('h2', {}, b.title), h('span', {}, author(b)))));
       el.hidden = false; Motion.scan(el.parentNode);
     }).catch(() => el.remove());
     return el;
@@ -69,10 +97,14 @@ const App = (() => {
     const trending = () => trend || (trend = Catalog.trending());
     fill(view, 
       h('header', { class: 'masthead' }, h('small', {}, 'VORQEN'), h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}${name ? ', ' + name : ''}`)),
-      spotlight(async () => (await Catalog.gutendex({ ids: PICKS })).books),
-      shelf('From the VORQEN Shelf', () => Catalog.shelf(), 'Chosen and published by VORQEN'),
+      spotlight(async () => {
+        const mine = await Catalog.shelf().catch(() => []);
+        if (mine.length) return Object.assign(mine, { fresh: true });
+        return (await Catalog.gutendex({ ids: PICKS })).books;
+      }),
       reading.length ? h('section', {}, h('h2', {}, 'Continue reading'), reading.slice(0, 3).map(b => h('button', { class: 'continue', onclick: () => Reader.open(b.id) }, cover(b),
         h('div', {}, h('b', {}, b.title), h('span', {}, author(b)), h('progress', { value: b.progress || 0, max: 1 }), h('small', {}, Math.round((b.progress || 0) * 100) + '% read'))))) : null,
+      ownerShelf(),
       shelf('Trending worldwide', () => trending(), 'Today on Open Library'),
       shelf('Popular books', () => gut({}), 'Most downloaded on Project Gutenberg'),
       section("Editor's picks", 'A short list chosen by hand', h('div', { class: 'ranks' }), async () => (await gut({ ids: PICKS, lang: '' })).slice(0, 5), ranked),

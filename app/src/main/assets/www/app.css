@@ -140,3 +140,21 @@ section{margin-top:30px}
 #content *{max-width:100%;min-width:0}
 #content table{display:block;overflow-x:auto}
 #content{overflow-wrap:anywhere}
+
+/* the VORQEN look: an evening library */
+.masthead{position:relative}.masthead small{font:700 .78rem var(--sans);letter-spacing:.45em;display:block;margin-bottom:6px}
+.masthead h1{font-style:italic;letter-spacing:-.01em}
+.masthead::after{content:"";display:block;width:56px;height:3px;margin-top:12px;border-radius:3px;background:linear-gradient(90deg,var(--accent),transparent)}
+#view{padding-bottom:118px}
+#tabs{left:12px;right:12px;bottom:10px;border:1px solid var(--line);border-radius:26px;background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(14px);box-shadow:0 12px 30px -10px #0007;padding:0 4px}
+#tabs button.on i{background:color-mix(in srgb,var(--accent) 18%,transparent);border-radius:999px;padding:0 14px}
+.spotlight{margin:14px -8px 0;border-radius:28px 6px 28px 6px}
+#toast{bottom:104px}
+.library h3{font-size:1.05rem;margin-top:22px}
+.spines{display:flex;align-items:flex-end;gap:5px;overflow-x:auto;margin:14px -20px 0;padding:12px 20px 0;scrollbar-width:none;border-bottom:9px solid color-mix(in srgb,var(--ink) 22%,var(--bg))}
+.spines button{flex:none;width:46px;height:var(--tall);border:0;border-radius:6px 6px 1px 1px;padding:10px 0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;color:#f8efdf;background:linear-gradient(90deg,#0005,transparent 22%,#fff2 45%,transparent 70%,#0004),hsl(var(--hue) 36% 28%);transition:translate .2s}
+.spines button span{writing-mode:vertical-rl;font:500 .82rem var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:calc(var(--tall) - 44px)}
+.spines button small{font-size:.68rem;opacity:.8;border-top:1px solid #f8efdf66;padding-top:3px;width:60%}
+.spines button.on{translate:0 -10px;box-shadow:0 0 0 2px var(--accent),0 14px 20px -8px #000a}
+.ledge{position:relative}.ledge .row-scroll{padding-bottom:14px}
+.ledge::after{content:"";position:absolute;left:-20px;right:-20px;bottom:0;height:7px;background:color-mix(in srgb,var(--ink) 14%,var(--bg));box-shadow:0 8px 14px -6px #0006}
