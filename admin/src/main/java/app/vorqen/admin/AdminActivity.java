@@ -1,0 +1,248 @@
+package app.vorqen.admin;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Owner tool. It can change the shelf only with the owner's GitHub token, which GitHub verifies. */
+public class AdminActivity extends Activity {
+    private static final String HOST = "appassets.androidplatform.net";
+    private static final String REPO = "/repos/God-uchiha/folio";
+    private WebView web;
+    private File uploads;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        uploads = new File(getCacheDir(), "uploads");
+        uploads.mkdirs();
+        web = new WebView(this);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web);
+        root.setOnApplyWindowInsetsListener((v, i) -> {
+            v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(), i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+            return i;
+        });
+        setContentView(root);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        web.addJavascriptInterface(new Bridge(), "Admin");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return HOST.equals(r.getUrl().getHost()) ? serve(r.getUrl()) : null;
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                return !HOST.equals(r.getUrl().getHost());
+            }
+        });
+        web.loadUrl("https://" + HOST + "/admin/index.html");
+    }
+
+    private WebResourceResponse serve(Uri url) {
+        try {
+            String path = url.getPath().substring(1);
+            if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));
+            String mime = path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
+            return new WebResourceResponse(mime, "utf-8", getAssets().open(path));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private File local(String id) throws IOException {
+        if (id == null || !id.matches("[a-f0-9]{64}")) throw new IOException("Unknown file");
+        return new File(uploads, id);
+    }
+
+    private void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
+    private void reply(int id, int status, String text) { js("onApi(" + id + "," + status + "," + JSONObject.quote(text) + ")"); }
+
+    // ---- token, encrypted with a key that never leaves the phone ----
+    private SecretKey key() throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        if (store.containsAlias("token")) return (SecretKey) store.getKey("token", null);
+        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        g.init(new KeyGenParameterSpec.Builder("token", KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return g.generateKey();
+    }
+    private String token() throws Exception {
+        String saved = getPreferences(MODE_PRIVATE).getString("token", null);
+        if (saved == null) throw new IOException("Sign in first");
+        String[] p = saved.split(":");
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(p[0], Base64.NO_WRAP)));
+        return new String(c.doFinal(Base64.decode(p[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+    }
+
+    private HttpURLConnection open(String url, String method) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setInstanceFollowRedirects(false); // the token must not follow a redirect
+        c.setRequestMethod(method);
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(120000);
+        c.setRequestProperty("Authorization", "Bearer " + token());
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        c.setRequestProperty("User-Agent", "VORQEN-Admin");
+        return c;
+    }
+
+    private void answer(int id, HttpURLConnection c) throws IOException {
+        int status = c.getResponseCode();
+        InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (in != null) try (InputStream i = in) {
+            byte[] buf = new byte[32768];
+            for (int n; (n = i.read(buf)) > 0; ) out.write(buf, 0, n);
+        }
+        reply(id, status, out.toString("UTF-8"));
+    }
+
+    private class Bridge {
+        @JavascriptInterface public boolean signedIn() { return getPreferences(MODE_PRIVATE).contains("token"); }
+        @JavascriptInterface public void signOut() { getPreferences(MODE_PRIVATE).edit().clear().apply(); }
+        @JavascriptInterface public String signIn(String token) {
+            try {
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.ENCRYPT_MODE, key());
+                String value = Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ":"
+                        + Base64.encodeToString(c.doFinal(token.trim().getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+                getPreferences(MODE_PRIVATE).edit().putString("token", value).apply();
+                return "ok";
+            } catch (Exception e) {
+                return "Could not store the key on this phone";
+            }
+        }
+
+        /** A request to this one repository. */
+        @JavascriptInterface public void api(int id, String method, String path, String body) {
+            new Thread(() -> {
+                try {
+                    if (!(path.isEmpty() || path.startsWith("/")) || path.contains("..")) throw new IOException("Not allowed");
+                    HttpURLConnection c = open("https://api.github.com" + REPO + path, method);
+                    if (!body.isEmpty()) {
+                        c.setDoOutput(true);
+                        c.setRequestProperty("Content-Type", "application/json");
+                        try (OutputStream o = c.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }
+                    }
+                    answer(id, c);
+                } catch (Exception e) {
+                    reply(id, 0, String.valueOf(e.getMessage()));
+                }
+            }).start();
+        }
+
+        @JavascriptInterface public void upload(int id, String fileId, String releaseId, String name) {
+            new Thread(() -> {
+                try {
+                    if (!releaseId.matches("\\d+") || !name.matches("[a-f0-9]{64}\\.(epub|pdf|txt)")) throw new IOException("Not allowed");
+                    File f = local(fileId);
+                    HttpURLConnection c = open("https://uploads.github.com" + REPO + "/releases/" + releaseId + "/assets?name=" + name, "POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/octet-stream");
+                    c.setFixedLengthStreamingMode(f.length());
+                    long sent = 0;
+                    int shown = -1;
+                    try (InputStream in = new FileInputStream(f); OutputStream o = c.getOutputStream()) {
+                        byte[] buf = new byte[32768];
+                        for (int n; (n = in.read(buf)) > 0; ) {
+                            o.write(buf, 0, n);
+                            sent += n;
+                            int pct = (int) (sent * 100 / f.length());
+                            if (pct != shown) js("onProgress(" + id + "," + (shown = pct) + ")");
+                        }
+                    }
+                    answer(id, c);
+                } catch (Exception e) {
+                    reply(id, 0, String.valueOf(e.getMessage()));
+                }
+            }).start();
+        }
+
+        @JavascriptInterface public void pick() {
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf", "text/plain"}), 1);
+                } catch (ActivityNotFoundException e) {
+                    js("onPickError('No file picker on this phone')");
+                }
+            });
+        }
+        @JavascriptInterface public void discard(String id) {
+            try { local(id).delete(); } catch (IOException ignored) {}
+        }
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (result != RESULT_OK || data == null) return;
+        new Thread(() -> {
+            JSONArray picked = new JSONArray();
+            int count = data.getClipData() != null ? data.getClipData().getItemCount() : 1;
+            for (int i = 0; i < count; i++) {
+                Uri uri = data.getClipData() != null ? data.getClipData().getItemAt(i).getUri() : data.getData();
+                try { picked.put(copy(uri)); }
+                catch (Exception e) { js("onPickError(" + JSONObject.quote(String.valueOf(e.getMessage())) + ")"); }
+            }
+            js("onPicked(" + picked + ")");
+        }).start();
+    }
+
+    /** Copies a chosen file into the cache, named by its SHA-256 so duplicates are obvious. */
+    private JSONObject copy(Uri uri) throws Exception {
+        String name = "book";
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+        }
+        String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
+        if (!ext.matches("epub|pdf|txt")) throw new IOException(name + ": only EPUB, PDF and TXT");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        File temp = File.createTempFile("in", ".tmp", uploads);
+        long size = 0;
+        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(temp)) {
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                size += n;
+                if (size > 300_000_000L) { temp.delete(); throw new IOException(name + " is over 300 MB"); }
+                digest.update(buf, 0, n);
+                out.write(buf, 0, n);
+            }
+        }
+        byte[] head = new byte[5];
+        try (InputStream in = new FileInputStream(temp)) { in.read(head); }
+        String start = new String(head, StandardCharsets.ISO_8859_1);
+        if (size == 0 || (ext.equals("epub") && !start.startsWith("PK")) || (ext.equals("pdf") && !start.startsWith("%PDF"))) {
+            temp.delete();
+            throw new IOException(name + " is not a valid " + ext.toUpperCase());
+        }
+        StringBuilder sha = new StringBuilder();
+        for (byte b : digest.digest()) sha.append(String.format("%02x", b));
+        if (!temp.renameTo(new File(uploads, sha.toString()))) throw new IOException("Could not read " + name);
+        return new JSONObject().put("id", sha.toString()).put("name", name).put("ext", ext).put("size", size);
+    }
+}

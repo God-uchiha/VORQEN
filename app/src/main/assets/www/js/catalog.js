@@ -168,6 +168,25 @@ const Catalog = (() => {
     if (books.length) { await remember(books); await Store.set('syncedAt', Date.now()); }
   }
 
+  // Books the owner publishes with VORQEN Admin. Only files from that release are accepted.
+  const SHELF = 'https://raw.githubusercontent.com/God-uchiha/folio/main/shelf.json';
+  const SHELF_FILES = 'https://github.com/God-uchiha/folio/releases/download/shelf/';
+  async function shelf() {
+    let data;
+    try { data = await getJSON(SHELF, { ttl: 6e4 }); }
+    catch (e) { if (/404/.test(e.message)) return []; throw e; }
+    return (data.books || []).filter(b => b.title && String(b.url).startsWith(SHELF_FILES) && ['epub', 'pdf', 'txt'].includes(b.ext)).map(b => ({
+      id: String(b.id), source: 'shelf', title: String(b.title), authors: b.authors || [], cover: /^data:image\//.test(b.cover) ? b.cover : null,
+      language: b.language, year: b.year, subjects: b.categories || [], description: plain(b.description), access: 'shelf',
+      file: { url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights }
+    }));
+  }
+  async function shelfSearch(f) {
+    const has = (hay, needle) => !needle || String(hay).toLowerCase().includes(String(needle).toLowerCase());
+    return (await shelf()).filter(b => has(`${b.title} ${b.authors.join(' ')} ${b.subjects.join(' ')}`, f.q) && has(b.title, f.title) && has(b.authors.join(' '), f.author)
+      && has(b.subjects.join(' '), f.subject) && (!f.lang || b.language?.startsWith(f.lang)) && (!f.from || b.year >= +f.from) && (!f.to || b.year <= +f.to));
+  }
+
   // Search every source; one failing source never hides the others.
   async function search(f) {
     const isbn = isbnOf(f.isbn || f.q);
@@ -175,6 +194,7 @@ const Catalog = (() => {
     const jobs = [];
     const yearFilter = f.from || f.to;
     const use = s => !f.source || f.source === s;
+    if (!f.source && !isbn) jobs.push(['VORQEN Shelf', shelfSearch(f).then(books => ({ books }))]);
     // Gutendex has no publication year, title-only or author-only filters.
     if (use('gutenberg') && !yearFilter && !isbn) jobs.push(['Project Gutenberg', gutendex({ q: [f.q, f.title, f.author].filter(Boolean).join(' '), topic: f.subject, lang: f.lang, page: f.page })
       .then(r => ({ ...r, books: r.books.filter(b => (!f.title || b.title.toLowerCase().includes(f.title.toLowerCase())) && (!f.author || b.authors.join(' ').toLowerCase().includes(f.author.toLowerCase()))) }))]);
@@ -232,11 +252,11 @@ const Catalog = (() => {
 
   const LABEL = {
     'public-domain': 'Free · public domain (US)', open: 'Free · open access', check: 'Availability unverified',
-    borrow: 'Lending only', buy: 'Paid edition', restricted: 'In copyright', catalog: 'No free copy', local: 'Imported'
+    shelf: 'Free · VORQEN Shelf', borrow: 'Lending only', buy: 'Paid edition', restricted: 'In copyright', catalog: 'No free copy', local: 'Imported'
   };
   const licenceName = v => {
     const m = /creativecommons\.org\/(?:licenses|publicdomain)\/([a-z-]+)\/?([\d.]*)/.exec(v || '');
     return !m ? plain(v) || 'Public domain' : m[1] === 'zero' ? 'CC0' : m[1] === 'mark' ? 'Public domain' : `CC ${m[1].toUpperCase()} ${m[2]}`.trim();
   };
-  return { findCopies, sameBook, remember, local, sync, licenceName, editions, isbnOf, search, details, gutendex, openLibrary, openAccess, trending, archiveFile, fromGutendex, fromOpenLibrary, fromGoogle, LABEL, LANGS };
+  return { shelf, findCopies, sameBook, remember, local, sync, licenceName, editions, isbnOf, search, details, gutendex, openLibrary, openAccess, trending, archiveFile, fromGutendex, fromOpenLibrary, fromGoogle, LABEL, LANGS };
 })();

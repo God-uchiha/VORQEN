@@ -68,9 +68,9 @@ final class Transfer {
         throw new IOException("Too many redirects");
     }
 
-    static String md5(File f) throws IOException {
+    static String digest(File f, String algorithm) throws IOException {
         try (InputStream in = new FileInputStream(f)) {
-            MessageDigest d = MessageDigest.getInstance("MD5");
+            MessageDigest d = MessageDigest.getInstance(algorithm);
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) d.update(buf, 0, n);
             StringBuilder s = new StringBuilder();

@@ -36,3 +36,9 @@ have not been tested on a device, and live catalogs have not been exercised by t
 ## Not built yet
 AI assistant, cloud sync, translated interface, MOBI/AZW. PDF has no text selection, highlights, search
 or read aloud. Dictionary is English and online.
+
+## VORQEN Admin (`admin/`)
+A separate APK for the owner. It uploads books to the `shelf` release of this repository and lists them in `shelf.json`;
+VORQEN reads that list. Sign in with a fine-grained GitHub token for this repository only (Contents: read and write).
+No database or server. Everything on the shelf is public, so publish only books you may share. EPUB, PDF and TXT,
+several at a time; ZIP and CSV import are not built.

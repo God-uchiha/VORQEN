@@ -153,6 +153,11 @@ const Epub = (() => {
     const coverItem = [...items.values()].find(i => i.props.split(' ').includes('cover-image')) || items.get(coverId);
     return {
       async cover() { return coverItem && zip.has(coverItem.path) ? new Blob([await zip.bytes(coverItem.path)], { type: coverItem.type }) : null; },
+      meta: {
+        language: tags(opf, 'language')[0]?.textContent, publisher: tags(opf, 'publisher')[0]?.textContent, date: tags(opf, 'date')[0]?.textContent,
+        description: tags(opf, 'description')[0]?.textContent, subjects: tags(opf, 'subject').map(x => x.textContent),
+        isbn: tags(opf, 'identifier').map(x => x.textContent.replace(/^urn:isbn:|-/gi, '')).find(x => /^(97[89]\d{10}|\d{9}[\dXx])$/.test(x))
+      },
       title: tags(opf, 'title')[0]?.textContent, author: tags(opf, 'creator')[0]?.textContent,
       count: spine.length, toc: toc.length ? toc : spine.map((_, i) => ({ label: 'Section ' + (i + 1), ch: i, depth: 0 })),
       index: path => spine.findIndex(s => s.path === path),

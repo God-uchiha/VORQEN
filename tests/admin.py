@@ -1,0 +1,63 @@
+"""VORQEN Admin in a browser, against a pretend GitHub behind a pretend bridge."""
+import base64, io, mimetypes, pathlib, sys, zipfile
+from playwright.sync_api import sync_playwright
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ORIGIN = "https://appassets.androidplatform.net"
+SHA = "b" * 64
+def epub():
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="b.opf"/></rootfiles></container>')
+        z.writestr("b.opf", '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Night Poems</dc:title><dc:creator>Mara Vale</dc:creator><dc:language>en</dc:language><dc:subject>Poetry</dc:subject><dc:date>2020-01-01</dc:date></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+        z.writestr("a.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>x</p></body></html>")
+    return b.getvalue()
+BRIDGE = """
+(() => {
+let token = false, shelf = null, assets = []; window.__log = [];
+const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : JSON.stringify(d)), 5);
+window.Admin = {
+  signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {},
+  pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
+  api(id, method, path, body) {
+    __log.push(method + ' ' + path); const b = body && JSON.parse(body);
+    if (path === '') return send(id, 200, { permissions: { push: true } });
+    if (path.startsWith('/contents/shelf.json')) {
+      if (method === 'GET') return shelf ? send(id, 200, { sha: 's', content: shelf }) : send(id, 404, { message: 'Not Found' });
+      shelf = b.content; window.__shelf = JSON.parse(atob(shelf)); return send(id, 200, {});
+    }
+    if (path === '/releases/tags/shelf') return send(id, 200, { id: 7 });
+    if (path.includes('/assets?')) return send(id, 200, assets);
+    if (method === 'DELETE') { assets = []; return send(id, 204); }
+    send(id, 500);
+  },
+  upload(id, file, rel, name) { onProgress(id, 100); assets = [{ id: 1, name, size: 900, state: 'uploaded' }]; send(id, 201, assets[0]) }
+};
+})();
+""" % SHA
+def route(r):
+    u = r.request.url
+    if not u.startswith(ORIGIN): return r.abort()
+    path = u[len(ORIGIN) + 1:]
+    if path.startswith("files/"): return r.fulfill(body=epub())
+    f = ROOT / ("admin/src/main/assets" if path.startswith("admin/") else "app/src/main/assets") / path
+    r.fulfill(body=f.read_bytes(), content_type=mimetypes.guess_type(path)[0]) if f.is_file() else r.fulfill(status=404)
+failed = []
+def check(n, ok):
+    print(("PASS " if ok else "FAIL ") + n); failed.extend([] if ok else [n])
+with sync_playwright() as p:
+    page = p.chromium.launch().new_page(viewport={"width": 390, "height": 800}); errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/*", route); page.add_init_script(BRIDGE); page.goto(ORIGIN + "/admin/index.html")
+    page.fill("input[type=password]", "k"); page.click("button:has-text('Sign in')"); page.wait_for_selector("text=+ Add books")
+    page.click("text=+ Add books"); page.wait_for_selector(".card input")
+    check("details are filled from the book", page.evaluate("[...document.querySelectorAll('.card input')].slice(0,5).map(i => i.value)") == ["Night Poems", "Mara Vale", "Poetry", "en", "2020"])
+    page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Choose why you may share this book")
+    check("publishing without a right to share is refused", page.evaluate("!window.__shelf"))
+    page.select_option(".card select", "own"); page.fill(".card label:has-text('Source') input", "I wrote it in 2020")
+    page.screenshot(path="/tmp/admin.png")
+    page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Nothing waiting")
+    check("book is published to the shelf", page.evaluate("__shelf.books[0].title") == "Night Poems")
+    page.click("button:has-text('Published')"); page.click("text=Unpublish"); page.click("text=Tap again to remove"); page.wait_for_selector("text=No books yet")
+    check("unpublish removes the listing and the file", page.evaluate("__shelf.books.length === 0 && __log.includes('DELETE /releases/assets/1')"))
+    check("no page errors " + "; ".join(errors), not errors)
+sys.exit(1 if failed else 0)

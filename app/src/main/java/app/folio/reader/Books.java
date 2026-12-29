@@ -61,6 +61,11 @@ class Books {
     static boolean trusted(String url) {
         Uri u = Uri.parse(url);
         String h = u.getHost();
+        if ("https".equals(u.getScheme()) && h != null) {
+            String p = u.getPath() == null ? "" : u.getPath();
+            if (h.equals("github.com") && p.startsWith("/God-uchiha/folio/releases/download/shelf/") && !p.contains("..")) return true;
+            if (h.equals("release-assets.githubusercontent.com") || h.equals("objects.githubusercontent.com")) return true;
+        }
         return "https".equals(u.getScheme()) && h != null && (h.equals("gutenberg.org") || h.endsWith(".gutenberg.org")
                 || h.equals("archive.org") || h.endsWith(".archive.org"));
     }
@@ -156,7 +161,7 @@ class Books {
                 });
                 if (!complete) return;
                 String md5 = e.optString("md5");
-                if (!looksRight(part, ext) || (!md5.isEmpty() && !md5.equalsIgnoreCase(Transfer.md5(part)))) {
+                if (!looksRight(part, ext) || (!md5.isEmpty() && !md5.equalsIgnoreCase(Transfer.digest(part, md5.length() == 64 ? "SHA-256" : "MD5")))) {
                     part.delete();
                     finish(key, attempt, "failed", "The file failed its integrity check");
                 } else if (part.renameTo(target(key, ext))) {

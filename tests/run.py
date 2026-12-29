@@ -44,6 +44,7 @@ def route(r):
         f = WWW / path
         return r.fulfill(body=f.read_bytes(), content_type=mimetypes.guess_type(path)[0]) if f.is_file() else r.fulfill(status=404)
     def js(d): r.fulfill(body=json.dumps(d), content_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
+    if "shelf.json" in u: return js({"books": [{"id": "vq-1", "title": "Owner Book", "authors": ["Me"], "ext": "epub", "size": 9, "sha256": "a"*64, "url": "https://github.com/God-uchiha/folio/releases/download/shelf/" + "a"*64 + ".epub", "categories": ["Poetry"], "rights": "own"}, {"id": "vq-2", "title": "Foreign File", "ext": "epub", "url": "https://evil.example/x.epub"}]})
     if "gutendex.com" in u: return js({"results": BOOKS, "next": None})
     if "openlibrary.org/search.json" in u: return js({"numFound": 1, "docs": [{"key": "/works/OL1W", "title": "A Borrowed Book", "author_name": ["A. Writer"], "ebook_access": "borrowable"}]})
     if "trending" in u: return js({"works": [{"key": "/works/OL2W", "title": "A Trending Title", "author_name": ["New Author"]}]})
@@ -174,6 +175,8 @@ with sync_playwright() as p:
     check("offline search uses the phone index", page.evaluate("Catalog.local({q:'moby'}).then(r => r.length > 0)"))
     src = "".join(f.read_text() for f in WWW.parent.parent.rglob("*") if f.suffix in (".js", ".java", ".xml", ".html"))
     check("nothing can leave the app", not any(x in src for x in ("ACTION_VIEW", "window.open", "openUrl", "PreviewActivity")))
+    check("shelf lists only files from our release", page.evaluate("Catalog.shelf().then(b => b.map(x => x.title).join())") == "Owner Book")
+    check("shelf books are searchable", page.evaluate("Catalog.search({q:'owner'}).then(r => r.books.some(b => b.source === 'shelf'))"))
     check("no page errors: " + "; ".join(errors), not errors)
     browser.close()
 print("FAILURES:", failed)
