@@ -63,8 +63,8 @@ async function shrink(blob) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.75);
 }
-async function lookUp(d) {
-  try { d.info = await Autofill.fill(d, guessCategory) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : 'Not found online. Correct the title or author, then tap Fill details.'; }
+async function lookUp(d, chosen) {
+  try { d.info = await Autofill.fill(d, guessCategory, chosen) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : d.options?.length ? 'Which book is it? Tap one below.' : 'Not found online. Type the book name in Title, then tap Fill details.'; }
   catch { d.info = 'Could not look it up. Check your internet, then tap Fill details.'; }
 }
 async function describe(file) {
@@ -121,7 +121,9 @@ function draftCard(d) {
     try { await publish(d, p => { bar.value = p; }); toast('Published'); render(); }
     catch (e) { status.textContent = e.message; go.disabled = false; bar.hidden = true; }
   } }, 'Publish');
-  return h('div', { class: 'card' }, head(d, `${d.ext.toUpperCase()} · ${fmtBytes(d.size)}`), form(d), rightsFields(d), bar, status,
+  const picks = (d.options || []).map(o => h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Filling…'; await lookUp(d, o); render(); } },
+    [o.title, o.author_name?.[0], o.first_publish_year].filter(Boolean).join(' · ')));
+  return h('div', { class: 'card' }, head(d, `${d.ext.toUpperCase()} · ${fmtBytes(d.size)}`), picks.length ? [h('p', {}, d.info), picks] : null, form(d), rightsFields(d), bar, status,
     h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Looking up…'; d.fromName = false; await lookUp(d); render(); } }, 'Fill details'),
     h('div', { class: 'row' }, h('button', { onclick: () => { Admin.discard(d.id); drafts = drafts.filter(x => x !== d); render(); } }, 'Reject'), go));
 }

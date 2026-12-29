@@ -6,8 +6,13 @@ const Autofill = (() => {
   const norm = s => String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim().replace(/^(the|a|an) /, '');
   const main = s => norm(String(s || '').split(/[:(]/)[0]);
   const surname = a => norm(a).split(' ').pop();
-  // "The_48-Laws of Power (z-lib.org).pdf" -> "The 48 Laws of Power"
-  const fromName = name => name.replace(/\.(epub|pdf|txt)$/i, '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[_.]+|-/g, ' ').replace(/\s+/g, ' ').trim();
+  // Words that download sites add to file names.
+  const NOISE = /\b(pdf|epub|ebook|ebooks|e book|free|download|full|z lib|zlib|zlibrary|libgen|gutenberg|images|noimages|complete|copy|final|book|by|pg\d+)\b/gi;
+  // "TheArt_of-War (site) free.pdf" -> "The Art of War"
+  const fromName = name => {
+    const plainName = name.replace(/\.(epub|pdf|txt)$/i, '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.+]+|-/g, ' ');
+    return (plainName.replace(NOISE, ' ').replace(/\s+\d{1,2}\s*$/, '').replace(/\s+/g, ' ').trim()) || plainName.trim();
+  };
 
   async function get(url) {
     const c = new AbortController(), timer = setTimeout(() => c.abort(), 15000);
@@ -17,19 +22,26 @@ const Autofill = (() => {
       return await r.json();
     } finally { clearTimeout(timer); }
   }
-  // Only accept a result that is clearly the same book: a wrong book is worse than an empty box.
+  // Only accept a result on its own when it is clearly the same book; otherwise the owner picks.
   function matches(r, title, author) {
-    const want = norm(title), got = main(r.title), names = (r.author_name || []).map(surname);
+    const got = main(r.title), names = (r.author_name || []).map(surname);
     if (!got) return false;
-    if (author) return (main(title) === got || norm(r.title) === want) && names.includes(surname(author));
-    if (main(title) === got || norm(r.title) === want) return true;
-    return want.startsWith(got + ' ') && names.some(n => n && want.slice(got.length).split(' ').includes(n));
+    if (author) return (main(title) === got || norm(r.title) === norm(title)) && names.includes(surname(author));
+    if (main(title) === got || norm(r.title) === norm(title)) return true;
+    // "Sun Tzu Art of War": every title word is there, and what is left over is the author.
+    const words = norm(title).split(' '), inTitle = got.split(' '), writers = (r.author_name || []).flatMap(n => norm(n).split(' '));
+    const left = words.filter(w => !inTitle.includes(w));
+    return inTitle.every(w => words.includes(w)) && left.length > 0 && left.every(w => writers.includes(w));
   }
   async function find(title, author, isbn) {
     const fields = 'key,title,author_name,first_publish_year,language,subject,cover_i';
-    const ask = async p => (await get(`${OL}/search.json?${new URLSearchParams({ ...p, fields, limit: 10 })}`)).docs || [];
-    if (isbn) { const [hit] = await ask({ isbn }); if (hit) return hit; }
-    return (await ask({ q: `${title} ${author}`.trim() })).find(r => matches(r, title, author));
+    const ask = async p => (await get(`${OL}/search.json?${new URLSearchParams({ ...p, fields, limit: 8 })}`)).docs || [];
+    if (isbn) { const [hit] = await ask({ isbn }); if (hit) return { hit, options: [] }; }
+    let words = `${title} ${author}`.trim().split(/\s+/), docs = await ask({ q: words.join(' ') });
+    // Junk at the end of a name can hide every result, so try again with fewer words.
+    for (let i = 0; !docs.length && i < 2 && words.length > 2; i++) docs = await ask({ q: (words = words.slice(0, -1)).join(' ') });
+    const hit = docs.find(r => matches(r, title, author));
+    return { hit, options: hit ? [] : docs.slice(0, 5) };
   }
   async function cover(id) {
     const url = `https://covers.openlibrary.org/b/id/${id}-M.jpg`;
@@ -51,9 +63,11 @@ const Autofill = (() => {
     if (!d.publisher) d.publisher = best.publishers?.[0] || '';
   }
 
-  async function fill(d, categorise) {
-    const hit = await find(d.title, d.author, d.isbn);
+  async function fill(d, categorise, chosen) {
+    const { hit, options } = chosen ? { hit: chosen, options: [] } : await find(d.title, d.author, d.isbn);
+    d.options = options;
     if (!hit) return false;
+    if (chosen) { d.title = chosen.title; d.author = ''; d.fromName = false; }
     const put = (k, v) => { if (!d[k] && v) d[k] = String(v); };
     // A file name often carries the author too; use the catalog's clean title then.
     if (d.fromName) { d.title = hit.title; d.fromName = false; }
