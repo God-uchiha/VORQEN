@@ -92,7 +92,6 @@ window.onPicked = async files => {
 async function publish(d, progress) {
   if (!d.title.trim()) throw new Error('Add a title');
   if (!d.rights) throw new Error('Choose why you may share this book');
-  if (!d.note.trim()) throw new Error('Say where it came from or who gave permission');
   const rel = await release(), name = `${d.id}.${d.ext}`;
   try { await call(id => Admin.upload(id, d.id, String(rel.id), name), progress); }
   catch (e) {
@@ -103,7 +102,7 @@ async function publish(d, progress) {
     if (old.size !== d.size || old.state !== 'uploaded') { await api('DELETE', '/releases/assets/' + old.id); await call(id => Admin.upload(id, d.id, String(rel.id), name), progress); }
   }
   const entry = { id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, title: d.title.trim(), authors: d.author ? d.author.split(',').map(s => s.trim()) : [],
-    categories: d.category.split(',').map(s => s.trim()).filter(Boolean), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, rights: d.rights, note: d.note.trim(), added: Date.now() };
+    categories: d.category.split(',').map(s => s.trim()).filter(Boolean), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, rights: d.rights, note: d.note, added: Date.now() };
   shelf = await changeShelf('Shelf: add ' + entry.title, list => [entry, ...list.filter(b => b.sha256 !== d.id)]);
   Admin.discard(d.id);
   drafts = drafts.filter(x => x !== d);
@@ -113,7 +112,7 @@ async function publish(d, progress) {
 const field = (obj, key, label, tag = 'input', extra = {}) => h('label', {}, label, h(tag, { value: obj[key] ?? '', oninput: e => { obj[key] = e.target.value; }, ...extra }));
 const head = (b, extra) => h('div', { class: 'head' }, b.cover ? h('img', { src: b.cover, alt: '' }) : h('span', { class: 'blank' }), h('div', {}, h('b', {}, b.title), h('small', { class: 'muted' }, extra)));
 const form = b => [field(b, 'title', 'Title'), field(b, 'author', 'Author'), field(b, 'category', 'Categories (separate with commas)'), field(b, 'language', 'Language code, such as en or hi'), field(b, 'year', 'Year', 'input', { inputMode: 'numeric' }), field(b, 'isbn', 'ISBN'), field(b, 'publisher', 'Publisher'), field(b, 'description', 'Description', 'textarea')];
-const rightsFields = b => [h('label', {}, 'Right to share', h('select', { onchange: e => { b.rights = e.target.value; } }, RIGHTS.map(([v, l]) => h('option', { value: v, selected: b.rights === v }, l)))), field(b, 'note', 'Source, licence or who gave permission')];
+const rightsFields = b => [h('label', {}, 'Right to share', h('select', { onchange: e => { b.rights = e.target.value; } }, RIGHTS.map(([v, l]) => h('option', { value: v, selected: b.rights === v }, l))))];
 
 function draftCard(d) {
   const status = h('p', { class: 'muted' }, d.error || d.info || ''), bar = h('progress', { max: 100, value: 0, hidden: true });
@@ -131,7 +130,7 @@ function bookCard(b) {
   const edit = () => {
     const e = { ...b, author: b.authors.join(', '), category: b.categories.join(', ') };
     fill(card, head(b, 'Editing'), form(e), rightsFields(e), h('div', { class: 'row' }, h('button', { onclick: render }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
-      if (!e.title.trim() || !e.rights || !e.note.trim()) return toast('Title, right to share and source are needed');
+      if (!e.title.trim() || !e.rights) return toast('Title and right to share are needed');
       const { author, category, ...rest } = e;
       const next = { ...rest, year: +e.year || undefined, authors: author.split(',').map(s => s.trim()).filter(Boolean), categories: category.split(',').map(s => s.trim()).filter(Boolean) };
       try { shelf = await changeShelf('Shelf: edit ' + next.title, l => l.map(x => x.id === b.id ? next : x)); toast('Saved'); render(); } catch (err) { toast(err.message); }

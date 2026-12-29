@@ -59,7 +59,7 @@ with sync_playwright() as p:
     check("details are filled from the book", page.evaluate("[...document.querySelectorAll('.card input')].slice(0,5).map(i => i.value)") == ["Night Poems", "Mara Vale", "Poetry", "en", "2020"])
     page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Choose why you may share this book")
     check("publishing without a right to share is refused", page.evaluate("!window.__shelf"))
-    page.select_option(".card select", "own"); page.fill(".card label:has-text('Source') input", "I wrote it in 2020")
+    page.select_option(".card select", "own")
     page.screenshot(path="/tmp/admin.png")
     page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Nothing waiting")
     check("book is published to the shelf", page.evaluate("__shelf.books[0].title") == "Night Poems")
