@@ -195,6 +195,37 @@ const App = (() => {
   const closeSheet = () => { $('#sheet').hidden = true; $('#sheet').replaceChildren(); };
   const downloads = () => native() ? JSON.parse(native().downloads()) : [];
 
+  // A solid book the reader turns by hand. It only moves while dragged.
+  function book3d(b) {
+    let turn = -24, tilt = 0, from = null;
+    const front = cover(b);
+    front.classList.add('face', 'front');
+    const solid = h('div', { class: 'solid' }, front,
+      h('div', { class: 'face back' }, h('b', {}, b.title), h('span', {}, author(b)), h('small', {}, 'VORQEN')),
+      h('div', { class: 'face spine' }, h('span', {}, b.title)),
+      h('div', { class: 'face edge' }), h('div', { class: 'face top' }), h('div', { class: 'face bottom' }));
+    const pose = () => { solid.style.transform = `rotateX(${tilt}deg) rotateY(${turn}deg)`; };
+    const el = h('div', { class: 'book3d', tabIndex: 0, role: 'img', 'aria-label': `${b.title}. Drag to turn the book.`,
+      onpointerdown: e => { from = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); },
+      onpointermove: e => {
+        if (!from) return;
+        turn += (e.clientX - from[0]) * .9;
+        tilt = Math.max(-25, Math.min(25, tilt - (e.clientY - from[1]) * .4));
+        from = [e.clientX, e.clientY]; pose();
+      },
+      onpointerup: () => { from = null; }, onpointercancel: () => { from = null; },
+      onkeydown: e => { const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (step) { turn += step; pose(); } } }, solid);
+    el.style.setProperty('--hue', [...b.title].reduce((a, c) => a + c.charCodeAt(0), 0) % 360);
+    pose();
+    return el;
+  }
+  // Repainting the page must not undo the angle the reader chose.
+  function turnable(sheet, b) {
+    const key = b.id + b.title + (b.cover || '');
+    if (sheet._bookKey !== key) { sheet._bookKey = key; sheet._book = book3d(b); }
+    return sheet._book;
+  }
+
   async function detail(seed) {
     const sheet = $('#sheet'); sheet.hidden = false; sheet.dataset.id = seed.id; sheet.scrollTop = 0;
     let book = await Store.get('books', seed.id) || seed;
@@ -226,7 +257,7 @@ const App = (() => {
       const why = !book.file && !dl && !saved?.ext && !loading && { restricted: 'This edition is in copyright or its status is unknown, so VORQEN cannot download it.', borrow: 'This edition is only lent by libraries, so VORQEN cannot download it.', buy: 'This is a paid edition, so VORQEN cannot download it.', catalog: 'VORQEN found no free, lawful copy of this edition.' }[book.access];
       const finder = !loading && !book.file && !dl && !saved?.ext ? (sheet._finder ||= copyFinder(book)) : null;
       fill(sheet, h('button', { class: 'close', onclick: closeSheet, 'aria-label': 'Back' }, '←'),
-        h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, cover(book)), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
+        h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, turnable(sheet, book)), h('p', { class: 'turn-hint' }, 'Drag the book to turn it'), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
         h('p', { class: 'meta' }, [book.year, book.language?.toUpperCase(), book.rating && `★ ${book.rating.toFixed(1)} (${book.ratings || 0})`].filter(Boolean).join(' · ')),
         h('span', { class: 'badge' }, book.ext && !book.source ? 'Imported' : Catalog.LABEL[book.access] || 'No free copy'),
         why && h('p', { class: 'muted' }, why), book.file?.license && h('p', { class: 'muted' }, 'Licence: ' + ({ 'public-domain': 'Public domain', cc: 'Creative Commons', 'open-access': 'Open access', own: 'Shared by the author', permission: 'Shared with permission' }[book.file.license] || Catalog.licenceName(book.file.license))), actions, finder,

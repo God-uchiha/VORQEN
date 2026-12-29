@@ -181,6 +181,12 @@ with sync_playwright() as p:
     page.click(".spines button[aria-label^='Poetry']"); page.locator(".library").scroll_into_view_if_needed(); page.wait_for_timeout(900); page.screenshot(path="/tmp/library.png")
     check("tapping a spine opens the category", page.is_visible(".library .grid .card"))
     check("shelf books are searchable", page.evaluate("Catalog.search({q:'owner'}).then(r => r.books.some(b => b.source === 'shelf'))"))
+    page.evaluate("Catalog.shelf().then(b => App.detail(b[0]))"); page.wait_for_selector(".book3d"); page.wait_for_timeout(600)
+    pose = "document.querySelector('.solid').style.transform"
+    a = page.evaluate(pose); page.wait_for_timeout(500); still = page.evaluate(pose) == a
+    box = page.locator(".book3d").bounding_box(); y = box["y"] + 120
+    page.mouse.move(box["x"] + 30, y); page.mouse.down(); page.mouse.move(box["x"] + 150, y, steps=8); page.mouse.up(); page.screenshot(path="/tmp/turn.png")
+    check("the book turns only when dragged", still and page.evaluate(pose) != a)
     check("no page errors: " + "; ".join(errors), not errors)
     browser.close()
 print("FAILURES:", failed)
