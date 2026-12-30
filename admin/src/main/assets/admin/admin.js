@@ -117,6 +117,12 @@ async function describe(file) {
     if (art) d.cover = await shrink(art).catch(() => '');
   } catch (e) { d.error = e.message; }
   await lookUp(d);
+  if (file.ext === 'pdf' && file.size < 80e6) try {
+    const art = await Convert.covers(new Uint8Array(await (await fetch('/files/' + file.id)).arrayBuffer()));
+    // The pages of this very file beat a picture found online.
+    if (art.cover) d.cover = art.cover;
+    if (art.back) d.back = art.back;
+  } catch { /* a PDF that will not open keeps whatever was found online */ }
   return d;
 }
 window.onPickError = msg => toast(msg);
@@ -284,15 +290,22 @@ const rightsFields = (b, changed) => [h('label', {}, 'Right to share', h('select
 // Photos of the real covers and spine. Without the back and spine VORQEN designs both from the front.
 let photoWaiting = null;
 window.onImage = data => { const done = photoWaiting; photoWaiting = null; done?.(data); };
-const photos = b => [['cover', 'front cover'], ['back', 'back cover'], ['spine', 'spine']].map(([key, label]) => {
-  const text = () => b[key] ? `✓ ${label} added · tap to remove` : `+ Photo of the ${label}`;
-  const button = h('button', { class: 'wide', onclick: () => {
-    if (b[key]) { b[key] = ''; button.textContent = text(); save(); return; }
-    photoWaiting = data => { b[key] = data; button.textContent = text(); save(); };
-    Admin.pickImage();
-  } }, text());
-  return button;
-});
+// Every slot shows what readers will get: a real picture, or the design VORQEN makes from the front.
+const photos = b => {
+  const slots = h('div', { class: 'slots' });
+  const draw = () => fill(slots, [['cover', 'Front'], ['back', 'Back'], ['spine', 'Spine']].map(([key, label]) => {
+    const auto = !b[key] && key !== 'cover' && b.cover;
+    const picture = b[key] ? h('img', { src: b[key], alt: '' }) : auto ? h('img', { src: b.cover, alt: '', class: 'auto' }) : h('span', {}, 'No picture');
+    return h('div', { class: 'slot ' + key }, h('div', { class: 'art' }, picture), h('small', {}, label), h('small', { class: 'muted' }, b[key] ? 'Real' : auto ? 'Automatic' : 'Empty'),
+      h('button', { 'aria-label': (b[key] ? 'Remove the ' : 'Add a photo of the ') + label.toLowerCase(), onclick: () => {
+        if (b[key]) { b[key] = ''; save(); return draw(); }
+        photoWaiting = data => { b[key] = data; save(); draw(); };
+        Admin.pickImage();
+      } }, b[key] ? 'Remove' : 'Add photo'));
+  }));
+  draw();
+  return slots;
+};
 const tick = (id, redraw) => h('input', { type: 'checkbox', class: 'tick', 'aria-label': 'Select', checked: chosen.has(id), onchange: e => { e.target.checked ? chosen.add(id) : chosen.delete(id); redraw(); } });
 const armed = (label, again, run, cls = '') => {
   let sure = false;

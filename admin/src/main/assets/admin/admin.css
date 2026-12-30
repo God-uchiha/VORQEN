@@ -20,3 +20,10 @@ input.tick{width:26px;min-width:26px;height:26px;min-height:26px;margin:0;accent
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{min-height:36px;padding:6px 12px;border-radius:999px;font-size:.85rem}
 .bad{color:#ff9d86;font-size:.9rem}
 .busy{border-color:var(--accent)}
+
+.slots{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px}
+.slot{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}.slot button{width:100%;font-size:.8rem;padding:6px}
+.art{width:78px;height:117px;border-radius:4px;overflow:hidden;background:var(--line);display:flex;align-items:center;justify-content:center;font-size:.75rem}
+.art img{width:100%;height:100%;object-fit:cover}
+.art img.auto{filter:blur(4px) brightness(.55);transform:scale(1.15) scaleX(-1)}
+.slot.spine .art{width:24px}
