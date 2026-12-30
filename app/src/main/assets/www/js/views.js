@@ -195,33 +195,71 @@ const App = (() => {
   const closeSheet = () => { $('#sheet').hidden = true; $('#sheet').replaceChildren(); };
   const downloads = () => native() ? JSON.parse(native().downloads()) : [];
 
-  // A solid book the reader turns by hand. It only moves while dragged.
+  // The printed barcode for an ISBN (EAN-13), so the back cover carries the book's own number.
+  function barcode(isbn) {
+    const n = String(isbn || '').replace(/[^0-9]/g, '');
+    if (n.length !== 13 || [...n].reduce((a, c, i) => a + c * (i % 2 ? 3 : 1), 0) % 10) return null;
+    const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+    const R = L.map(x => [...x].map(b => 1 - b).join('')), G = R.map(x => [...x].reverse().join(''));
+    const mix = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'][n[0]];
+    const bits = '101' + [...n.slice(1, 7)].map((d, i) => (mix[i] === 'L' ? L : G)[d]).join('') + '01010' + [...n.slice(7)].map(d => R[d]).join('') + '101';
+    const c = h('canvas', { width: bits.length, height: 34 }), x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, 34); x.fillStyle = '#000';
+    [...bits].forEach((b, i) => b === '1' && x.fillRect(i, 0, 1, 34));
+    return h('div', { class: 'barcode' }, c, h('small', {}, n));
+  }
+
+  // A solid book the reader turns by hand. Real photos are used when the publisher added them;
+  // otherwise the spine and back are made from the front artwork, like a wraparound jacket.
   function book3d(b) {
-    let turn = -24, tilt = 0, from = null;
-    const front = cover(b);
+    let turn = -28, tilt = 6, from = null, speed = 0, gliding = 0;
+    const art = b.cover ? b.cover.replace(/(covers\.openlibrary\.org\/b\/id\/\d+)-M\.jpg/, '$1-L.jpg') : '';
+    const wrap = () => art && h('i', { class: 'wrap', style: `background-image:url("${encodeURI(art)}")` });
+    const photo = src => h('img', { src, alt: '' });
+    const front = cover({ ...b, cover: art });
     front.classList.add('face', 'front');
-    const solid = h('div', { class: 'solid' }, front,
-      h('div', { class: 'face back' }, h('b', {}, b.title), h('span', {}, author(b)), h('small', {}, 'VORQEN')),
-      h('div', { class: 'face spine' }, h('span', {}, b.title)),
-      h('div', { class: 'face edge' }), h('div', { class: 'face top' }), h('div', { class: 'face bottom' }));
-    const pose = () => { solid.style.transform = `rotateX(${tilt}deg) rotateY(${turn}deg)`; };
+    front.append(h('i', { class: 'gloss' }), h('i', { class: 'shade' }));
+    const blurb = plain(b.description).replace(/\s+/g, ' ').slice(0, 300);
+    const back = h('div', { class: 'face back' }, b.back ? photo(b.back) : [wrap(), h('div', { class: 'print' }, h('b', {}, b.title), h('em', {}, author(b)), blurb && h('p', {}, blurb), h('div', { class: 'foot' }, h('small', {}, b.publisher || ''), barcode(b.isbn)))], h('i', { class: 'shade' }));
+    const spine = h('div', { class: 'face spine' }, b.spine ? photo(b.spine) : [wrap(), h('span', {}, b.title), h('small', {}, (b.authors?.[0] || '').split(' ').pop())], h('i', { class: 'shade' }));
+    const leaves = name => h('div', { class: 'face ' + name }, h('i', { class: 'shade' }));
+    const faces = [[front, 0], [back, 180], [spine, -90], [leaves('edge'), 90]];
+    const solid = h('div', { class: 'solid' }, faces.map(f => f[0]), leaves('top'), leaves('bottom'));
+    const floor = h('i', { class: 'floor' });
+    function pose() {
+      solid.style.transform = `rotateX(${-tilt}deg) rotateY(${turn}deg)`;
+      // Light comes from the front left: faces turning away from it fall into shadow.
+      faces.forEach(([face, facing]) => face.style.setProperty('--dark', (.55 * (1 - Math.max(0, Math.cos((turn + facing + 20) * Math.PI / 180)))).toFixed(2)));
+      front.style.setProperty('--glare', ((((turn % 360) + 540) % 360 - 180) * 1.6).toFixed(0) + '%');
+      const r = turn * Math.PI / 180;
+      floor.style.transform = `scaleX(${((Math.abs(Math.cos(r)) * 190 + Math.abs(Math.sin(r)) * 38) / 190).toFixed(2)})`;
+    }
+    // A flick carries on briefly and settles, as a real object would. It never starts on its own.
+    function glide() {
+      speed *= .92;
+      if (Math.abs(speed) < .25 || document.documentElement.classList.contains('still')) return;
+      turn += speed; pose(); gliding = requestAnimationFrame(glide);
+    }
+    const stop = () => { if (!from) return; from = null; if (performance.now() - from_at < 80) glide(); };
+    let from_at = 0;
     const el = h('div', { class: 'book3d', tabIndex: 0, role: 'img', 'aria-label': `${b.title}. Drag to turn the book.`,
-      onpointerdown: e => { from = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); },
+      onpointerdown: e => { cancelAnimationFrame(gliding); speed = 0; from = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); },
       onpointermove: e => {
         if (!from) return;
-        turn += (e.clientX - from[0]) * .9;
-        tilt = Math.max(-25, Math.min(25, tilt - (e.clientY - from[1]) * .4));
-        from = [e.clientX, e.clientY]; pose();
+        speed = Math.max(-18, Math.min(18, (e.clientX - from[0]) * .8));
+        turn += speed;
+        tilt = Math.max(-22, Math.min(22, tilt + (e.clientY - from[1]) * .35));
+        from = [e.clientX, e.clientY]; from_at = performance.now(); pose();
       },
-      onpointerup: () => { from = null; }, onpointercancel: () => { from = null; },
-      onkeydown: e => { const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (step) { turn += step; pose(); } } }, solid);
+      onpointerup: stop, onpointercancel: () => { from = null; },
+      onkeydown: e => { const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (step) { turn += step; pose(); } } }, floor, solid);
     el.style.setProperty('--hue', [...b.title].reduce((a, c) => a + c.charCodeAt(0), 0) % 360);
     pose();
     return el;
   }
   // Repainting the page must not undo the angle the reader chose.
   function turnable(sheet, b) {
-    const key = b.id + b.title + (b.cover || '');
+    const key = [b.id, b.title, b.cover, b.back?.length, b.spine?.length, b.description?.length, b.isbn].join();
     if (sheet._bookKey !== key) { sheet._bookKey = key; sheet._book = book3d(b); }
     return sheet._book;
   }
@@ -257,7 +295,7 @@ const App = (() => {
       const why = !book.file && !dl && !saved?.ext && !loading && { restricted: 'This edition is in copyright or its status is unknown, so VORQEN cannot download it.', borrow: 'This edition is only lent by libraries, so VORQEN cannot download it.', buy: 'This is a paid edition, so VORQEN cannot download it.', catalog: 'VORQEN found no free, lawful copy of this edition.' }[book.access];
       const finder = !loading && !book.file && !dl && !saved?.ext ? (sheet._finder ||= copyFinder(book)) : null;
       fill(sheet, h('button', { class: 'close', onclick: closeSheet, 'aria-label': 'Back' }, '←'),
-        h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, turnable(sheet, book)), h('p', { class: 'turn-hint' }, 'Drag the book to turn it'), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
+        h('div', { class: 'backdrop', style: book.cover ? `background-image:url("${encodeURI(book.cover)}")` : '' }), h('div', { class: 'hero' }, turnable(sheet, { ...book, back: seed.back || book.back, spine: seed.spine || book.spine })), h('p', { class: 'turn-hint' }, 'Drag the book to turn it'), h('h1', {}, book.title), h('p', { class: 'by' }, author(book)),
         h('p', { class: 'meta' }, [book.year, book.language?.toUpperCase(), book.rating && `★ ${book.rating.toFixed(1)} (${book.ratings || 0})`].filter(Boolean).join(' · ')),
         h('span', { class: 'badge' }, book.ext && !book.source ? 'Imported' : Catalog.LABEL[book.access] || 'No free copy'),
         why && h('p', { class: 'muted' }, why), book.file?.license && h('p', { class: 'muted' }, 'Licence: ' + ({ 'public-domain': 'Public domain', cc: 'Creative Commons', 'open-access': 'Open access', own: 'Shared by the author', permission: 'Shared with permission' }[book.file.license] || Catalog.licenceName(book.file.license))), actions, finder,

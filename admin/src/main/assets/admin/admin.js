@@ -108,7 +108,7 @@ async function publish(d, progress) {
     if (old.size !== d.size || old.state !== 'uploaded') { await api('DELETE', '/releases/assets/' + old.id); await call(id => Admin.upload(id, d.id, String(rel.id), name), progress); }
   }
   const entry = { id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, title: d.title.trim(), authors: d.author ? d.author.split(',').map(s => s.trim()) : [],
-    categories: d.category.split(',').map(s => s.trim()).filter(Boolean), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, rights: d.rights, note: d.note, added: Date.now() };
+    categories: d.category.split(',').map(s => s.trim()).filter(Boolean), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, back: d.back || undefined, spine: d.spine || undefined, rights: d.rights, note: d.note, added: Date.now() };
   shelf = await changeShelf('Shelf: add ' + entry.title, list => [entry, ...list.filter(b => b.sha256 !== d.id)]);
   Admin.discard(d.id);
   drafts = drafts.filter(x => x !== d);
@@ -120,6 +120,17 @@ const head = (b, extra) => h('div', { class: 'head' }, b.cover ? h('img', { src:
 const form = b => [field(b, 'title', 'Title'), field(b, 'author', 'Author'), field(b, 'category', 'Categories (separate with commas)'), field(b, 'language', 'Language code, such as en or hi'), field(b, 'year', 'Year', 'input', { inputMode: 'numeric' }), field(b, 'isbn', 'ISBN'), field(b, 'publisher', 'Publisher'), field(b, 'description', 'Description', 'textarea')];
 const rightsFields = b => [h('label', {}, 'Right to share', h('select', { onchange: e => { b.rights = e.target.value; } }, RIGHTS.map(([v, l]) => h('option', { value: v, selected: b.rights === v }, l))))];
 
+// Photos of the real back cover and spine. Without them VORQEN designs both from the front.
+let photoWaiting = null;
+window.onImage = data => { const done = photoWaiting; photoWaiting = null; done?.(data); };
+const photos = b => [['back', 'back cover'], ['spine', 'spine']].map(([key, label]) => {
+  const button = h('button', { class: 'wide', onclick: () => {
+    if (b[key]) { b[key] = ''; button.textContent = `+ Photo of the ${label}`; return; }
+    photoWaiting = data => { b[key] = data; button.textContent = `✓ ${label} photo added · tap to remove`; };
+    Admin.pickImage();
+  } }, b[key] ? `✓ ${label} photo added · tap to remove` : `+ Photo of the ${label}`);
+  return button;
+});
 function draftCard(d) {
   const status = h('p', { class: 'muted' }, d.error || d.info || ''), bar = h('progress', { max: 100, value: 0, hidden: true });
   const go = h('button', { class: 'primary', onclick: async () => {
@@ -129,7 +140,7 @@ function draftCard(d) {
   } }, 'Publish');
   const picks = (d.options || []).map(o => h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Filling…'; await lookUp(d, o); render(); } },
     [o.title, o.author_name?.[0], o.first_publish_year].filter(Boolean).join(' · ')));
-  return h('div', { class: 'card' }, head(d, `${d.ext.toUpperCase()} · ${fmtBytes(d.size)}`), picks.length ? [h('p', {}, d.info), picks] : null, form(d), rightsFields(d), bar, status,
+  return h('div', { class: 'card' }, head(d, `${d.ext.toUpperCase()} · ${fmtBytes(d.size)}`), picks.length ? [h('p', {}, d.info), picks] : null, form(d), photos(d), rightsFields(d), bar, status,
     h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Looking up…'; d.fromName = false; await lookUp(d); render(); } }, 'Fill details'),
     h('div', { class: 'row' }, h('button', { onclick: () => { Admin.discard(d.id); drafts = drafts.filter(x => x !== d); render(); } }, 'Reject'), go));
 }
@@ -137,7 +148,7 @@ function bookCard(b) {
   const card = h('div', { class: 'card' }, head(b, [b.authors.join(', '), b.categories.join(', '), b.ext.toUpperCase()].filter(Boolean).join(' · ')));
   const edit = () => {
     const e = { ...b, author: b.authors.join(', '), category: b.categories.join(', ') };
-    fill(card, head(b, 'Editing'), form(e), rightsFields(e), h('div', { class: 'row' }, h('button', { onclick: render }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
+    fill(card, head(b, 'Editing'), form(e), photos(e), rightsFields(e), h('div', { class: 'row' }, h('button', { onclick: render }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
       if (!e.title.trim() || !e.rights) return toast('Title and right to share are needed');
       const { author, category, ...rest } = e;
       const next = { ...rest, year: +e.year || undefined, authors: author.split(',').map(s => s.trim()).filter(Boolean), categories: category.split(',').map(s => s.trim()).filter(Boolean) };

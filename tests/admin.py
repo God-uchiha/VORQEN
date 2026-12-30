@@ -16,7 +16,7 @@ BRIDGE = """
 let token = false, shelf = null, assets = []; window.__log = [];
 const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : JSON.stringify(d)), 5);
 window.Admin = {
-  signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {},
+  signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
     __log.push(method + ' ' + path); const b = body && JSON.parse(body);
@@ -60,9 +60,11 @@ with sync_playwright() as p:
     page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Choose why you may share this book")
     check("publishing without a right to share is refused", page.evaluate("!window.__shelf"))
     page.select_option(".card select", "own")
+    page.click("text=+ Photo of the back cover"); page.wait_for_selector("text=back cover photo added")
     page.screenshot(path="/tmp/admin.png")
     page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Nothing waiting")
     check("book is published to the shelf", page.evaluate("__shelf.books[0].title") == "Night Poems")
+    check("the back photo is published", page.evaluate("__shelf.books[0].back.startsWith('data:image/') && !__shelf.books[0].spine"))
     page.click("button:has-text('Published')"); page.click("text=Unpublish"); page.click("text=Tap again to remove"); page.wait_for_selector("text=No books yet")
     check("unpublish removes the listing and the file", page.evaluate("__shelf.books.length === 0 && __log.includes('DELETE /releases/assets/1')"))
     page.evaluate("onPicked([{ id: '%s', name: 'The_Quiet-Art Jon Reed (site).pdf', ext: 'pdf', size: 900 }])" % ("c" * 64)); page.wait_for_selector("text=Details filled")

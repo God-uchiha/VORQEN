@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
@@ -194,6 +198,15 @@ public class AdminActivity extends Activity {
                 }
             });
         }
+        @JavascriptInterface public void pickImage() {
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 2);
+                } catch (ActivityNotFoundException e) {
+                    js("onPickError('No file picker on this phone')");
+                }
+            });
+        }
         @JavascriptInterface public void discard(String id) {
             try { local(id).delete(); } catch (IOException ignored) {}
         }
@@ -201,6 +214,13 @@ public class AdminActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         if (result != RESULT_OK || data == null) return;
+        if (code == 2) {
+            new Thread(() -> {
+                try { js("onImage(" + JSONObject.quote(picture(data.getData())) + ")"); }
+                catch (Exception e) { js("onPickError('Could not read that picture')"); }
+            }).start();
+            return;
+        }
         new Thread(() -> {
             JSONArray picked = new JSONArray();
             int count = data.getClipData() != null ? data.getClipData().getItemCount() : 1;
@@ -211,6 +231,29 @@ public class AdminActivity extends Activity {
             }
             js("onPicked(" + picked + ")");
         }).start();
+    }
+
+    /** A chosen photo, turned upright, at most 700 px tall, as a JPEG data address. */
+    private String picture(Uri uri) throws Exception {
+        Bitmap full;
+        if (Build.VERSION.SDK_INT >= 28) {
+            full = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, source) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int height = info.getSize().getHeight();
+                if (height > 700) decoder.setTargetSize(Math.max(1, info.getSize().getWidth() * 700 / height), 700);
+            });
+        } else {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) { BitmapFactory.decodeStream(in, null, o); }
+            o.inSampleSize = Math.max(1, o.outHeight / 700);
+            o.inJustDecodeBounds = false;
+            try (InputStream in = getContentResolver().openInputStream(uri)) { full = BitmapFactory.decodeStream(in, null, o); }
+        }
+        if (full == null) throw new IOException("Not a picture");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        full.compress(Bitmap.CompressFormat.JPEG, 85, out);
+        return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
     }
 
     /** Copies a chosen file into the cache, named by its SHA-256 so duplicates are obvious. */
