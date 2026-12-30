@@ -195,7 +195,9 @@ const Catalog = (() => {
     return (data.books || []).filter(b => b.title && String(b.url).startsWith(SHELF_FILES) && ['epub', 'pdf', 'txt'].includes(b.ext)).map(b => ({
       id: String(b.id), source: 'shelf', title: String(b.title), authors: b.authors || [], cover: /^data:image\/|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(b.cover) ? b.cover : null,
       language: b.language, year: b.year, added: b.added, isbn: b.isbn, publisher: b.publisher, back: /^data:image\//.test(b.back) ? b.back : null, spine: /^data:image\//.test(b.spine) ? b.spine : null, subjects: b.categories || [], description: plain(b.description), access: 'shelf',
-      file: { url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights }
+      file: { url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights },
+      files: [{ url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights }, ...(b.files || []).filter(f => String(f.url).startsWith(SHELF_FILES) && ['epub', 'pdf', 'txt'].includes(f.ext) && f.ext !== b.ext)
+        .map(f => ({ url: f.url, ext: f.ext, size: f.size, md5: f.sha256, license: b.rights }))]
     }));
   }
   async function shelfSearch(f) {

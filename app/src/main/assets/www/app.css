@@ -188,3 +188,4 @@ section{margin-top:30px}
 .book3d .top,.book3d .bottom{left:2px;top:125.5px;width:184px;height:34px;background:linear-gradient(#0003,#0000 30% 70%,#0003),repeating-linear-gradient(0deg,#f4ecd9 0 1px,#d8ccb0 1px 2px,#efe5cd 2px 4px)}
 .book3d .top{transform:rotateX(90deg) translateZ(138.5px)}.book3d .bottom{transform:rotateX(-90deg) translateZ(138.5px)}
 .turn-hint{font-size:.74rem;color:var(--muted);margin:-8px auto 14px}
+.formats{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;width:100%}.formats .progress-box{width:100%}

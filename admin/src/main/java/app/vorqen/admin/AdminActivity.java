@@ -69,7 +69,7 @@ public class AdminActivity extends Activity {
         try {
             String path = url.getPath().substring(1);
             if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));
-            String mime = path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
+            String mime = path.endsWith(".bcmap") ? "application/octet-stream" : path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
             return new WebResourceResponse(mime, "utf-8", getAssets().open(path));
         } catch (Exception e) {
             return null;
@@ -207,6 +207,15 @@ public class AdminActivity extends Activity {
                     js("onPickError('No file picker on this phone')");
                 }
             });
+        }
+        /** Saves an edition the app made itself, ready to upload. */
+        @JavascriptInterface public boolean put(String id, String data) {
+            try (OutputStream o = new FileOutputStream(local(id))) {
+                o.write(Base64.decode(data, Base64.DEFAULT));
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
         @JavascriptInterface public boolean has(String id) {
             try { return local(id).isFile(); } catch (IOException e) { return false; }

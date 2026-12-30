@@ -16,7 +16,7 @@ BRIDGE = """
 let token = false, shelf = null, assets = []; window.__log = [];
 const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : JSON.stringify(d)), 5);
 window.Admin = {
-  signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
+  signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
     __log.push(method + ' ' + path); const b = body && JSON.parse(body);
@@ -44,15 +44,20 @@ def route(r):
     if u == "https://openlibrary.org/works/OL1W.json": return r.fulfill(headers=cors, json={"description": {"value": "About quiet. https://x.example"}})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
+    if path.startswith("files/" + "e" * 64): return r.fulfill(body=PDF)
     if path.startswith("files/"): return r.fulfill(body=epub())
     f = ROOT / ("admin/src/main/assets" if path.startswith("admin/") else "app/src/main/assets") / path
     r.fulfill(body=f.read_bytes(), content_type=mimetypes.guess_type(path)[0]) if f.is_file() else r.fulfill(status=404)
+PDF = b""
 failed = []
 def check(n, ok):
     print(("PASS " if ok else "FAIL ") + n); failed.extend([] if ok else [n])
 with sync_playwright() as p:
     page = p.chromium.launch().new_page(viewport={"width": 390, "height": 800}); errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    maker = p.chromium.launch().new_page()
+    maker.set_content("".join(f"<h2>Chapter {c}</h2>" + "<p>The general who wins makes many calculations before the battle is fought, and the general who loses makes few.</p>" * 14 + "<div style='page-break-after:always'></div>" for c in (1, 2, 3)))
+    globals()["PDF"] = maker.pdf()
     page.route("**/*", route); page.add_init_script(BRIDGE); page.goto(ORIGIN + "/admin/index.html")
     page.fill("input[type=password]", "k"); page.click("button:has-text('Sign in')"); page.wait_for_selector("text=+ Add books")
     page.click("text=+ Add books"); page.wait_for_selector(".card .primary")
@@ -101,5 +106,20 @@ with sync_playwright() as p:
     page.click(".card:has(b:text-is('History')) button:has-text('Rename')"); page.fill(".card input", "Old Times"); page.click("text=Save name"); page.wait_for_timeout(500)
     check("renaming a category updates every book", page.evaluate("__shelf.books.every(b => b.categories[0] === 'Old Times')"))
     page.screenshot(path="/tmp/cats.png"); page.click("button:has-text('Waiting')"); page.screenshot(path="/tmp/bulk.png")
+    page.evaluate("drafts = []; shelf = []; window.__shelf = null; tab = 'add'; render()")
+    page.evaluate("onPicked([{ id: '%s', name: 'Art of War.pdf', ext: 'pdf', size: 900 }])" % ("e" * 64)); page.wait_for_selector(".card.draft select")
+    page.select_option(".card.draft select", "own"); page.click(".card.draft button:has-text('Publish')"); page.wait_for_function if False else page.wait_for_selector("text=Nothing waiting")
+    made = page.evaluate("__shelf.books[0].files.map(f => f.ext).join()")
+    check("a PDF also goes up as EPUB and TXT " + made, made == "epub,txt")
+    data = page.evaluate("__put[__shelf.books[0].files[0].sha256]"); raw = base64.b64decode(data)
+    z = zipfile.ZipFile(io.BytesIO(raw)); check("the EPUB is a sound archive with chapters", z.testzip() is None and "OPS/c2.xhtml" in z.namelist() and "Chapter 2" in z.read("OPS/nav.xhtml").decode())
+    text = base64.b64decode(page.evaluate("__put[__shelf.books[0].files[1].sha256]")).decode()
+    check("the TXT holds the words", "makes many calculations before the battle" in " ".join(text.split()))
+    pathlib.Path("/tmp/made.epub").write_bytes(raw)
+    opened = page.evaluate("Epub.load(Uint8Array.from(atob(__put[__shelf.books[0].files[0].sha256]), c => c.charCodeAt(0)).buffer).then(b => b.title)")
+    check("VORQEN's reader opens the EPUB", opened == "Art of War")
+    page.evaluate("delete shelf[0].files; onPicked([{ id: '%s', name: 'Art of War.pdf', ext: 'pdf', size: 900 }])" % ("e" * 64)); page.wait_for_selector("text=Already on your shelf as PDF only")
+    page.click(".card.draft button:has-text('Publish')"); page.wait_for_selector("text=Nothing waiting")
+    check("an older PDF can gain the other formats", page.evaluate("__shelf.books.filter(b => b.sha256 === __shelf.books[0].sha256).length === 1 && __shelf.books[0].files.length === 2"))
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)

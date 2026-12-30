@@ -266,21 +266,43 @@ const App = (() => {
     return sheet._book;
   }
 
+  // The other editions of an owner's book. Each is downloaded and read on its own.
+  function formats(book, again, sheet) {
+    const main = downloads().find(d => d.key === book.id)?.ext || book.file.ext;
+    return h('div', { class: 'formats' }, book.files.filter(f => f.ext !== main).map(f => {
+      const id = `${book.id}.${f.ext}`, dl = downloads().find(d => d.key === id), name = f.ext.toUpperCase();
+      const get = () => download({ ...book, id, file: f, files: undefined, title: book.title, variantOf: book.id }).then(again);
+      if (dl?.status === 'done') return h('button', { onclick: () => { closeSheet(); Reader.open(id); } }, `Read ${name}`);
+      if (dl && dl.status !== 'failed') {
+        clearTimeout(sheet._more);
+        if (dl.status !== 'paused') sheet._more = setTimeout(() => { if (!sheet.hidden && sheet.dataset.id === book.id) again(); }, 800);
+        return h('div', { class: 'progress-box' }, h('b', {}, `${name} · ${dlText(dl)}`), bar(dl), h('div', { class: 'two' }, transferButtons(dl, again)));
+      }
+      return h('button', { onclick: get }, `Download ${name}${f.size ? ' · ' + fmtBytes(f.size) : ''}`);
+    }));
+  }
+
   async function detail(seed) {
     const sheet = $('#sheet'); sheet.hidden = false; sheet.dataset.id = seed.id; sheet.scrollTop = 0;
     let book = await Store.get('books', seed.id) || seed;
+    // A saved copy of an owner's book may be older than the shelf: newer formats must still show.
+    if (book.source === 'shelf') {
+      const now = (await Catalog.shelf().catch(() => [])).find(x => x.id === book.id);
+      if (now) book = { ...book, file: now.file, files: now.files };
+    }
     const paint = async loading => {
       const saved = await Store.get('books', book.id);
       const dl = downloads().find(d => d.key === book.id);
       const actions = h('div', { class: 'actions' });
-      if (dl?.status === 'done' || (saved?.ext && !native())) actions.append(h('button', { class: 'primary', onclick: () => { closeSheet(); Reader.open(book.id); } }, saved?.progress ? 'Continue reading' : 'Read now'));
+      if (dl?.status === 'done' || (saved?.ext && !native())) actions.append(h('button', { class: 'primary', onclick: () => { closeSheet(); Reader.open(book.id); } }, saved?.progress ? 'Continue reading' : (saved?.ext === 'pdf' ? 'View PDF' : 'Read now')));
       else if (dl && dl.status !== 'failed') {
         actions.append(h('div', { class: 'progress-box' }, h('b', {}, dlText(dl)), bar(dl), h('div', { class: 'two' }, transferButtons(dl, () => paint()))));
         clearTimeout(sheet._poll);
         if (dl.status !== 'paused') sheet._poll = setTimeout(() => { if (!sheet.hidden && sheet.dataset.id === book.id) paint(); }, 800);
       }
       else if (book.file) actions.append(h('button', { class: 'primary', onclick: () => download(book).then(() => paint()) }, `Download ${book.file.ext.toUpperCase()}${book.file.size ? ' · ' + fmtBytes(book.file.size) : ''}`));
-      if (book.files?.length > 1 && !dl) actions.append(...book.files.filter(f => f.ext !== book.file.ext).map(f => h('button', { onclick: () => download({ ...book, file: f }).then(() => paint()) }, `Download as ${f.ext.toUpperCase()}`)));
+      if (book.source === 'shelf' && book.files?.length > 1) actions.append(formats(book, () => paint(), sheet));
+      else if (book.files?.length > 1 && !dl) actions.append(...book.files.filter(f => f.ext !== book.file.ext).map(f => h('button', { onclick: () => download({ ...book, file: f }).then(() => paint()) }, `Download as ${f.ext.toUpperCase()}`)));
       if (!book.file && loading) actions.append(h('button', { class: 'primary', disabled: true }, 'Checking availability…'));
       actions.append(
         h('button', { onclick: async () => { const s = await Store.upsertBook(book); await Store.put('books', { ...s, later: !s.later }); paint(); } }, saved?.later ? '★ Saved' : '☆ Save for later'),
@@ -339,7 +361,7 @@ const App = (() => {
     const mine = gen;
     for (const d of downloads()) if (d.status === 'done') await identify(d.key);
     const marked = new Set((await Store.all('notes')).filter(n => n.kind === 'bookmark').map(n => n.book));
-    const books = (await Store.all('books')).filter(b => b.inLibrary || b.ext || b.later || b.finished || b.readAt || b.collections?.length || marked.has(b.id));
+    const books = (await Store.all('books')).filter(b => !b.variantOf).filter(b => b.inLibrary || b.ext || b.later || b.finished || b.readAt || b.collections?.length || marked.has(b.id));
     const shelves = await Store.setting('shelves', []);
     if (mine !== gen) return;
     const done = new Set(downloads().filter(d => d.status === 'done').map(d => d.key));

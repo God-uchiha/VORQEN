@@ -144,8 +144,15 @@ window.onPicked = async files => {
   while (queue.length && !stopping) {
     const f = queue.shift();
     note(`Reading ${++done} of ${done + queue.length}: ${f.name}`, Math.round(done * 100 / (done + queue.length)));
-    if (shelf.some(b => b.sha256 === f.id)) { toast(f.name + ' is already published'); Admin.discard(f.id); continue; }
+    const there = shelf.find(b => b.sha256 === f.id);
+    if (there && !(there.ext === 'pdf' && !there.files)) { toast(f.name + ' is already published'); Admin.discard(f.id); continue; }
     if (drafts.some(d => d.id === f.id)) continue;
+    if (there) {
+      // Published before EPUB and TXT existed: publishing it again adds them.
+      drafts.push({ ...f, ...there, id: f.id, author: there.authors.join(', '), category: there.categories.join(', '), info: 'Already on your shelf as PDF only. Tap Publish to add EPUB and TXT.' });
+      save();
+      continue;
+    }
     const d = await describe(f);
     if (twin(d)) d.info = 'A book with this title is already on your shelf. Check before publishing.';
     drafts.push(d);
@@ -172,8 +179,29 @@ async function upload(d, rel, files, progress) {
   }
   return name;
 }
-const entryFor = (d, name) => ({ id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, title: d.title.trim(), authors: split(d.author),
-  categories: split(d.category), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, back: d.back || undefined, spine: d.spine || undefined, rights: d.rights, note: d.note, added: Date.now() });
+// A PDF also goes up as EPUB and TXT, so readers can choose.
+const hex = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+const base64 = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
+async function editions(d, rel, files, progress) {
+  if (d.ext !== 'pdf' || d.size > 80e6) return [];
+  let made;
+  try { made = await Convert.make(d, new Uint8Array(await (await fetch('/files/' + d.id)).arrayBuffer()), p => progress(p * 100)); }
+  catch { d.warning = 'could not be read'; return []; }
+  if (!made.length) d.warning = 'holds scanned pictures, not text';
+  const out = [];
+  for (const { ext, blob } of made) {
+    const sha = await hex(blob), name = `${d.id}.${ext}`;
+    if (!Admin.put(sha, await base64(blob))) throw new Error('This phone is out of space');
+    const old = files.get(name);
+    if (old) await api('DELETE', '/releases/assets/' + old.id);
+    await call(id => Admin.upload(id, sha, String(rel), name), progress);
+    Admin.discard(sha);
+    out.push({ ext, size: blob.size, url: RELEASE_BASE + name, sha256: sha });
+  }
+  return out;
+}
+const entryFor = (d, name, extra) => ({ id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, files: extra.length ? extra : undefined, title: d.title.trim(), authors: split(d.author),
+  categories: split(d.category), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, back: d.back || undefined, spine: d.spine || undefined, rights: d.rights, note: d.note, added: d.added || Date.now() });
 
 // Upload one by one; list them ten at a time, so a stop or a dropped connection keeps what is already done.
 async function publish(list) {
@@ -182,6 +210,7 @@ async function publish(list) {
   if (!todo.length) return render();
   begin('Connecting…');
   let published = 0, batch = [];
+  const warnings = [];
   const commit = async () => {
     if (!batch.length) return;
     const ids = new Set(batch.map(x => x.entry.sha256));
@@ -197,7 +226,13 @@ async function publish(list) {
       if (stopping) break;
       const text = `Publishing ${i + 1} of ${todo.length}: ${d.title}`;
       note(text, Math.round(i * 100 / todo.length));
-      try { batch.push({ d, entry: entryFor(d, await upload(d, rel, files, p => note(text, Math.round((i + p / 100) * 100 / todo.length)))) }); }
+      try {
+        const part = (from, share) => p => note(text, Math.round((i + from + p / 100 * share) * 100 / todo.length));
+        const name = await upload(d, rel, files, part(0, .5));
+        const extra = await editions(d, rel, files, part(.5, .5));
+        if (d.warning) warnings.push(`${d.title}: PDF only, it ${d.warning}.`);
+        batch.push({ d, entry: entryFor(d, name, extra) });
+      }
       catch (e) {
         d.error = e.message;
         if ([0, 401, 403].includes(e.status)) throw e; // the rest would fail the same way
@@ -209,7 +244,7 @@ async function publish(list) {
     await commit().catch(() => {});
     toast(e.message);
   }
-  if (published) toast(published === 1 ? 'Published' : `${published} books published`);
+  if (published) toast(warnings[0] || (published === 1 ? 'Published' : `${published} books published`));
   end();
 }
 
@@ -223,8 +258,7 @@ async function remove(books) {
     shelf = await changeShelf(`Shelf: remove ${books.length === 1 ? books[0].title : books.length + ' books'}`, l => l.filter(x => !ids.has(x.id)));
     const rel = (await release()).id, files = await allAssets(rel);
     for (const b of books) {
-      const asset = files.find(a => a.name === `${b.sha256}.${b.ext}`);
-      if (asset) await api('DELETE', '/releases/assets/' + asset.id);
+      for (const asset of files.filter(a => a.name.startsWith(b.sha256 + '.'))) await api('DELETE', '/releases/assets/' + asset.id);
     }
     chosen.clear(); toast('Removed from the shelf');
   } catch (e) { toast(e.message); }
