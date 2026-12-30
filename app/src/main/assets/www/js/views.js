@@ -35,16 +35,22 @@ const App = (() => {
   let libraryPick = 'All', reloadLibrary = null;
   function ownerShelf() {
     const body = h('div'), el = h('section', { class: 'library', hidden: true }, h('h2', {}, 'The VORQEN Library'), h('p', { class: 'muted' }, 'Chosen and published by VORQEN'), body);
-    const ledge = books => h('div', { class: 'ledge' }, h('div', { class: 'row-scroll' }, books.map(card)));
-    let books = [], seen = '';
+    let books = [], seen = '', shown = 30;
+    let groups = new Map();
+    const picked = () => libraryPick === 'All' ? books : groups.get(libraryPick);
     function draw() {
-      const groups = new Map();
+      // Rebuilding the shelf must not slide it back to the first spine.
+      const at = body.querySelector('.spines')?.scrollLeft || 0;
+      groups = new Map();
       books.forEach(b => { const k = b.subjects[0] || 'More books'; groups.set(k, [...groups.get(k) || [], b]); });
       if (!groups.has(libraryPick)) libraryPick = 'All';
       const spines = [['All', books.length], ...[...groups].map(([k, l]) => [k, l.length])];
       fill(body,
-        h('div', { class: 'spines' }, spines.map(([k, n], i) => h('button', { class: k === libraryPick ? 'on' : '', 'aria-label': `${k}, ${n} books`, style: `--hue:${(i * 53 + 12) % 360};--tall:${132 + (i * 29) % 34}px`, onclick: () => { libraryPick = k; draw(); } }, h('span', {}, k), h('small', {}, String(n))))),
-        libraryPick === 'All' ? [...groups].map(([k, l]) => [h('h3', {}, k), ledge(l.slice(0, 20))]) : grid(groups.get(libraryPick)));
+        h('div', { class: 'spines' }, spines.map(([k, n], i) => h('button', { class: k === libraryPick ? 'on' : '', 'aria-label': `${k}, ${n} books`, style: `--hue:${(i * 53 + 12) % 360};--tall:${132 + (i * 29) % 34}px`, onclick: () => { libraryPick = k; shown = 30; draw(); } }, h('span', {}, k), h('small', {}, String(n))))),
+        h('h3', {}, libraryPick === 'All' ? 'All books' : libraryPick),
+        grid(picked().slice(0, shown)),
+        picked().length > shown ? h('button', { class: 'wide', onclick: () => { shown += 30; draw(); } }, 'Show more') : []);
+      body.querySelector('.spines').scrollLeft = at;
       Motion.scan(el.parentNode);
     }
     const run = () => Catalog.shelf().then(list => {

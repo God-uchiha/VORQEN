@@ -177,7 +177,7 @@ with sync_playwright() as p:
     check("nothing can leave the app", not any(x in src for x in ("ACTION_VIEW", "window.open", "openUrl", "PreviewActivity")))
     check("shelf lists only files from our release", page.evaluate("Catalog.shelf().then(b => b.map(x => x.title).join())") == "Owner Book")
     page.evaluate("App.go('home')"); page.wait_for_selector(".spines button")
-    check("shelf books sit under their category", page.evaluate("[...document.querySelectorAll('.spines span')].map(s => s.textContent).join() === 'All,Poetry' && document.querySelector('.library h3').textContent === 'Poetry'"))
+    check("shelf books sit under their category", page.evaluate("[...document.querySelectorAll('.spines span')].map(s => s.textContent).join() === 'All,Poetry' && document.querySelector('.library h3').textContent === 'All books'"))
     page.click(".spines button[aria-label^='Poetry']"); page.locator(".library").scroll_into_view_if_needed(); page.wait_for_timeout(900); page.screenshot(path="/tmp/library.png")
     check("tapping a spine opens the category", page.is_visible(".library .grid .card"))
     check("shelf books are searchable", page.evaluate("Catalog.search({q:'owner'}).then(r => r.books.some(b => b.source === 'shelf'))"))
