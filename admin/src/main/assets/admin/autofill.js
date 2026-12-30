@@ -11,10 +11,18 @@ const Autofill = (() => {
   // "TheArt_of-War (site) free.pdf" -> "The Art of War"
   const fromName = name => {
     const plainName = name.replace(/\.(epub|pdf|txt)$/i, '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.+]+|-/g, ' ');
-    return (plainName.replace(NOISE, ' ').replace(/\s+\d{1,2}\s*$/, '').replace(/\s+/g, ' ').trim()) || plainName.trim();
+    return (plainName.replace(/\b(no)?images \d\b/gi, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim()) || plainName.trim();
   };
 
-  async function get(url) {
+  async function get(url, again = 2) {
+    try { return await once(url); }
+    catch (e) {
+      if (!again) throw e;
+      await new Promise(r => setTimeout(r, e.message.includes('429') ? 4000 : 800));
+      return get(url, again - 1);
+    }
+  }
+  async function once(url) {
     const c = new AbortController(), timer = setTimeout(() => c.abort(), 15000);
     try {
       const r = await fetch(url, { signal: c.signal });

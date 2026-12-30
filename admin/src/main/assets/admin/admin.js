@@ -41,7 +41,7 @@ async function changeShelf(message, change) {
     const { sha, books } = await readShelf();
     const next = change(books);
     try {
-      await api('PUT', '/contents/shelf.json', { message, branch: 'main', sha, content: toB64(JSON.stringify({ version: 1, books: next }, null, 1)) });
+      await api('PUT', '/contents/shelf.json', { message, branch: 'main', sha, content: toB64(JSON.stringify({ version: 1, books: next })) });
       return next;
     } catch (e) { if (i >= 2 || (e.status !== 409 && e.status !== 422)) throw e; }
   }
@@ -54,12 +54,46 @@ async function release() {
   }
 }
 
-// ---- drafts ----
-let drafts = [], shelf = [], tab = 'books';
+// GitHub lists a release's files 100 at a time.
+async function allAssets(rel) {
+  const all = [];
+  for (let page = 1; page <= 20; page++) {
+    const part = await api('GET', `/releases/${rel}/assets?per_page=100&page=${page}`);
+    all.push(...part);
+    if (part.length < 100) break;
+  }
+  return all;
+}
+
+// ---- drafts, kept on the phone so closing the app loses nothing ----
+let drafts = [], shelf = [], tab = 'books', custom = [], busy = null, stopping = false, query = '', only = '', shown = 30;
+const open = new Set(), chosen = new Set();
+const db = new Promise((resolve, reject) => {
+  const r = indexedDB.open('vorqen-admin', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kept');
+  r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
+});
+const kept = async (mode, run) => {
+  const t = (await db).transaction('kept', mode);
+  return new Promise((resolve, reject) => { const r = run(t.objectStore('kept')); t.oncomplete = () => resolve(r.result); t.onerror = () => reject(t.error); });
+};
+let saving = 0;
+const writeDrafts = () => kept('readwrite', o => { o.put(custom, 'categories'); return o.put(drafts, 'drafts'); }).catch(() => {});
+const save = () => { clearTimeout(saving); saving = setTimeout(writeDrafts, 300); };
+async function restore() {
+  const list = await kept('readonly', o => o.get('drafts')).catch(() => null);
+  custom = await kept('readonly', o => o.get('categories')).catch(() => null) || [];
+  drafts = (list || []).filter(d => !Admin.has || Admin.has(d.id));
+}
+const split = text => String(text || '').split(',').map(x => x.trim()).filter(Boolean);
+const known = () => [...new Set([...Object.keys(CATEGORIES), ...custom, ...shelf.flatMap(b => b.categories)])];
 // The two categories the book's subjects point to most, strongest first. The first one is its shelf in VORQEN.
 const guessCategory = (subjects, title = '') => {
   const all = subjects.map(s => s.replace(/non.?fiction/ig, ''));
-  const score = Object.entries(CATEGORIES).map(([k, re]) => [k, all.filter(s => re.test(s)).length + (re.test(title) ? 3 : 0)]).filter(x => x[1]);
+  const score = known().map(k => {
+    const re = CATEGORIES[k], has = s => re ? re.test(s) : s.toLowerCase().includes(k.toLowerCase());
+    return [k, all.filter(has).length + (has(title) ? 3 : 0)];
+  }).filter(x => x[1]);
   score.sort((a, b) => (a[0] === 'Fiction') - (b[0] === 'Fiction') || b[1] - a[1]);
   return score.slice(0, 2).map(x => x[0]).join(', ');
 };
@@ -75,7 +109,7 @@ async function lookUp(d, chosen) {
 }
 async function describe(file) {
   const d = { ...file, title: Autofill.fromName(file.name), fromName: true, author: '', category: '', language: '', year: '', isbn: '', publisher: '', description: '', cover: '', rights: '', note: '' };
-  if (file.ext === 'epub') try {
+  if (file.ext === 'epub' && file.size < 150e6) try {
     const book = await Epub.load(await (await fetch('/files/' + file.id)).arrayBuffer());
     const m = book.meta || {};
     Object.assign(d, Autofill.rights(m), { fromName: !book.title?.trim(), title: book.title?.trim() || d.title, author: book.author?.trim() || '', language: m.language || '', year: (/\d{4}/.exec(m.date || '') || [''])[0], isbn: m.isbn || '', publisher: m.publisher || '', description: (m.description || '').replace(/<[^>]*>/g, '').slice(0, 1500), category: guessCategory(m.subjects || [], book.title || '') });
@@ -86,86 +120,239 @@ async function describe(file) {
   return d;
 }
 window.onPickError = msg => toast(msg);
+const note = (text, part) => {
+  if (!busy) return;
+  busy.text = text; if (part !== undefined) busy.part = part;
+  const t = $('#busy-text'), b = $('#busy-bar');
+  if (t) t.textContent = busy.text;
+  if (b) b.value = busy.part;
+};
+function begin(text) { busy = { text, part: 0 }; stopping = false; Admin.awake?.(true); tab = 'add'; render(); }
+function end() { busy = null; Admin.awake?.(false); writeDrafts(); render(); }
+window.onCopying = (n, of) => { if (!busy) begin(''); note(`Copying file ${n} of ${of}…`, 0); };
+
+const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const twin = d => shelf.find(b => same(b.title, d.title) && (!d.author || same(b.authors.join(', '), d.author)));
+const queue = [];
+let reading = false;
 window.onPicked = async files => {
-  toast('Reading the book and looking up details…');
-  for (const f of files) {
+  queue.push(...files);
+  if (reading) return;
+  reading = true;
+  begin('Reading the books…');
+  let done = 0;
+  while (queue.length && !stopping) {
+    const f = queue.shift();
+    note(`Reading ${++done} of ${done + queue.length}: ${f.name}`, Math.round(done * 100 / (done + queue.length)));
     if (shelf.some(b => b.sha256 === f.id)) { toast(f.name + ' is already published'); Admin.discard(f.id); continue; }
-    if (!drafts.some(d => d.id === f.id)) drafts.push(await describe(f));
+    if (drafts.some(d => d.id === f.id)) continue;
+    const d = await describe(f);
+    if (twin(d)) d.info = 'A book with this title is already on your shelf. Check before publishing.';
+    drafts.push(d);
+    save();
   }
-  tab = 'add'; render();
+  queue.splice(0).forEach(f => Admin.discard(f.id));
+  reading = false;
+  if (drafts.length === 1) open.add(drafts[0].id);
+  end();
 };
 
-async function publish(d, progress) {
-  if (!d.title.trim()) throw new Error('Add a title');
-  if (!d.rights) throw new Error('Choose why you may share this book');
-  const rel = await release(), name = `${d.id}.${d.ext}`;
-  try { await call(id => Admin.upload(id, d.id, String(rel.id), name), progress); }
+const ready = d => d.title.trim() && d.rights;
+async function upload(d, rel, files, progress) {
+  const name = `${d.id}.${d.ext}`, old = files.get(name);
+  if (old?.size === d.size && old.state === 'uploaded') return name;
+  if (old) await api('DELETE', '/releases/assets/' + old.id);
+  try { await call(id => Admin.upload(id, d.id, String(rel), name), progress); }
   catch (e) {
     if (e.status !== 422) throw e;
     // An earlier attempt left a file behind: keep it only if it is complete.
-    const old = (await api('GET', `/releases/${rel.id}/assets?per_page=100`)).find(a => a.name === name);
-    if (!old) throw e;
-    if (old.size !== d.size || old.state !== 'uploaded') { await api('DELETE', '/releases/assets/' + old.id); await call(id => Admin.upload(id, d.id, String(rel.id), name), progress); }
+    const left = (await allAssets(rel)).find(a => a.name === name);
+    if (!left) throw e;
+    if (left.size !== d.size || left.state !== 'uploaded') { await api('DELETE', '/releases/assets/' + left.id); await call(id => Admin.upload(id, d.id, String(rel), name), progress); }
   }
-  const entry = { id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, title: d.title.trim(), authors: d.author ? d.author.split(',').map(s => s.trim()) : [],
-    categories: d.category.split(',').map(s => s.trim()).filter(Boolean), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, back: d.back || undefined, spine: d.spine || undefined, rights: d.rights, note: d.note, added: Date.now() };
-  shelf = await changeShelf('Shelf: add ' + entry.title, list => [entry, ...list.filter(b => b.sha256 !== d.id)]);
-  Admin.discard(d.id);
-  drafts = drafts.filter(x => x !== d);
+  return name;
+}
+const entryFor = (d, name) => ({ id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, title: d.title.trim(), authors: split(d.author),
+  categories: split(d.category), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, back: d.back || undefined, spine: d.spine || undefined, rights: d.rights, note: d.note, added: Date.now() });
+
+// Upload one by one; list them ten at a time, so a stop or a dropped connection keeps what is already done.
+async function publish(list) {
+  list.forEach(d => { d.error = !d.title.trim() ? 'Add a title' : !d.rights ? 'Choose why you may share this book' : ''; });
+  const todo = list.filter(ready);
+  if (!todo.length) return render();
+  begin('Connecting…');
+  let published = 0, batch = [];
+  const commit = async () => {
+    if (!batch.length) return;
+    const ids = new Set(batch.map(x => x.entry.sha256));
+    shelf = await changeShelf(batch.length === 1 ? 'Shelf: add ' + batch[0].entry.title : `Shelf: add ${batch.length} books`, l => [...batch.map(x => x.entry), ...l.filter(b => !ids.has(b.sha256))]);
+    batch.forEach(x => { Admin.discard(x.d.id); chosen.delete(x.d.id); });
+    const gone = new Set(batch.map(x => x.d)); drafts = drafts.filter(d => !gone.has(d));
+    published += batch.length; batch = [];
+    await writeDrafts();
+  };
+  try {
+    const rel = (await release()).id, files = new Map((await allAssets(rel)).map(a => [a.name, a]));
+    for (const [i, d] of todo.entries()) {
+      if (stopping) break;
+      const text = `Publishing ${i + 1} of ${todo.length}: ${d.title}`;
+      note(text, Math.round(i * 100 / todo.length));
+      try { batch.push({ d, entry: entryFor(d, await upload(d, rel, files, p => note(text, Math.round((i + p / 100) * 100 / todo.length)))) }); }
+      catch (e) {
+        d.error = e.message;
+        if ([0, 401, 403].includes(e.status)) throw e; // the rest would fail the same way
+      }
+      if (batch.length >= 10) await commit();
+    }
+    await commit();
+  } catch (e) {
+    await commit().catch(() => {});
+    toast(e.message);
+  }
+  if (published) toast(published === 1 ? 'Published' : `${published} books published`);
+  end();
+}
+
+async function changeMany(message, change, done) {
+  try { shelf = await changeShelf(message, change); chosen.clear(); toast(done); } catch (e) { toast(e.message); }
+  render();
+}
+async function remove(books) {
+  const ids = new Set(books.map(b => b.id));
+  try {
+    shelf = await changeShelf(`Shelf: remove ${books.length === 1 ? books[0].title : books.length + ' books'}`, l => l.filter(x => !ids.has(x.id)));
+    const rel = (await release()).id, files = await allAssets(rel);
+    for (const b of books) {
+      const asset = files.find(a => a.name === `${b.sha256}.${b.ext}`);
+      if (asset) await api('DELETE', '/releases/assets/' + asset.id);
+    }
+    chosen.clear(); toast('Removed from the shelf');
+  } catch (e) { toast(e.message); }
+  render();
 }
 
 // ---- screens ----
-const field = (obj, key, label, tag = 'input', extra = {}) => h('label', {}, label, h(tag, { value: obj[key] ?? '', oninput: e => { obj[key] = e.target.value; }, ...extra }));
-const head = (b, extra) => h('div', { class: 'head' }, b.cover ? h('img', { src: b.cover, alt: '' }) : h('span', { class: 'blank' }), h('div', {}, h('b', {}, b.title), h('small', { class: 'muted' }, extra)));
-const form = b => [field(b, 'title', 'Title'), field(b, 'author', 'Author'), field(b, 'category', 'Categories (separate with commas)'), field(b, 'language', 'Language code, such as en or hi'), field(b, 'year', 'Year', 'input', { inputMode: 'numeric' }), field(b, 'isbn', 'ISBN'), field(b, 'publisher', 'Publisher'), field(b, 'description', 'Description', 'textarea')];
-const rightsFields = b => [h('label', {}, 'Right to share', h('select', { onchange: e => { b.rights = e.target.value; } }, RIGHTS.map(([v, l]) => h('option', { value: v, selected: b.rights === v }, l))))];
+const field = (obj, key, label, tag = 'input', extra = {}) => h('label', {}, label, h(tag, { value: obj[key] ?? '', oninput: e => { obj[key] = e.target.value; save(); }, ...extra }));
+const head = (b, extra) => h('div', { class: 'head' }, b.cover ? h('img', { src: b.cover, alt: '', loading: 'lazy' }) : h('span', { class: 'blank' }), h('div', {}, h('b', {}, b.title), h('small', { class: 'muted' }, extra)));
+function categories(b) {
+  const input = field(b, 'category', 'Categories (the first one is its shelf)'), box = h('div', { class: 'chips' });
+  const draw = () => fill(box, known().map(k => h('button', { class: split(b.category).includes(k) ? 'primary' : '', onclick: () => {
+    const list = split(b.category);
+    b.category = (list.includes(k) ? list.filter(x => x !== k) : [...list, k]).join(', ');
+    input.querySelector('input').value = b.category; save(); draw();
+  } }, k)));
+  draw();
+  return [input, box];
+}
+const form = b => [field(b, 'title', 'Title'), field(b, 'author', 'Author'), categories(b), field(b, 'language', 'Language code, such as en or hi'), field(b, 'year', 'Year', 'input', { inputMode: 'numeric' }), field(b, 'isbn', 'ISBN'), field(b, 'publisher', 'Publisher'), field(b, 'description', 'Description', 'textarea')];
+const rightsFields = (b, changed) => [h('label', {}, 'Right to share', h('select', { onchange: e => { b.rights = e.target.value; save(); changed?.(); } }, RIGHTS.map(([v, l]) => h('option', { value: v, selected: b.rights === v }, l))))];
 
-// Photos of the real back cover and spine. Without them VORQEN designs both from the front.
+// Photos of the real covers and spine. Without the back and spine VORQEN designs both from the front.
 let photoWaiting = null;
 window.onImage = data => { const done = photoWaiting; photoWaiting = null; done?.(data); };
-const photos = b => [['back', 'back cover'], ['spine', 'spine']].map(([key, label]) => {
+const photos = b => [['cover', 'front cover'], ['back', 'back cover'], ['spine', 'spine']].map(([key, label]) => {
+  const text = () => b[key] ? `✓ ${label} added · tap to remove` : `+ Photo of the ${label}`;
   const button = h('button', { class: 'wide', onclick: () => {
-    if (b[key]) { b[key] = ''; button.textContent = `+ Photo of the ${label}`; return; }
-    photoWaiting = data => { b[key] = data; button.textContent = `✓ ${label} photo added · tap to remove`; };
+    if (b[key]) { b[key] = ''; button.textContent = text(); save(); return; }
+    photoWaiting = data => { b[key] = data; button.textContent = text(); save(); };
     Admin.pickImage();
-  } }, b[key] ? `✓ ${label} photo added · tap to remove` : `+ Photo of the ${label}`);
+  } }, text());
   return button;
 });
+const tick = (id, redraw) => h('input', { type: 'checkbox', class: 'tick', 'aria-label': 'Select', checked: chosen.has(id), onchange: e => { e.target.checked ? chosen.add(id) : chosen.delete(id); redraw(); } });
+const armed = (label, again, run, cls = '') => {
+  let sure = false;
+  return h('button', { class: cls, onclick: e => { if (!sure) { sure = true; e.target.textContent = again; return; } run(); } }, label);
+};
+const toggle = id => { open.has(id) ? open.delete(id) : open.add(id); render(); };
+
 function draftCard(d) {
-  const status = h('p', { class: 'muted' }, d.error || d.info || ''), bar = h('progress', { max: 100, value: 0, hidden: true });
-  const go = h('button', { class: 'primary', onclick: async () => {
-    go.disabled = true; bar.hidden = false; status.textContent = 'Publishing…';
-    try { await publish(d, p => { bar.value = p; }); toast('Published'); render(); }
-    catch (e) { status.textContent = e.message; go.disabled = false; bar.hidden = true; }
-  } }, 'Publish');
-  const picks = (d.options || []).map(o => h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Filling…'; await lookUp(d, o); render(); } },
+  const picks = (d.options || []).map(o => h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; await lookUp(d, o); save(); render(); } },
     [o.title, o.author_name?.[0], o.first_publish_year].filter(Boolean).join(' · ')));
-  return h('div', { class: 'card' }, head(d, `${d.ext.toUpperCase()} · ${fmtBytes(d.size)}`), picks.length ? [h('p', {}, d.info), picks] : null, form(d), photos(d), rightsFields(d), bar, status,
-    h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; status.textContent = 'Looking up…'; d.fromName = false; await lookUp(d); render(); } }, 'Fill details'),
-    h('div', { class: 'row' }, h('button', { onclick: () => { Admin.discard(d.id); drafts = drafts.filter(x => x !== d); render(); } }, 'Reject'), go));
+  const more = open.has(d.id);
+  return h('div', { class: 'card draft' }, h('div', { class: 'top' }, tick(d.id, render), head(d, [d.author, d.category, d.ext.toUpperCase(), fmtBytes(d.size)].filter(Boolean).join(' · '))),
+    d.error || d.info ? h('p', { class: d.error ? 'bad' : 'muted' }, d.error || d.info) : null,
+    picks.length ? picks : null,
+    rightsFields(d, render),
+    more ? [form(d), photos(d), h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; ev.target.textContent = 'Looking up…'; d.fromName = false; await lookUp(d); save(); render(); } }, 'Fill details')] : null,
+    h('div', { class: 'row' }, h('button', { onclick: () => toggle(d.id) }, more ? 'Hide details' : 'Details'),
+      h('button', { disabled: !!busy, onclick: () => { Admin.discard(d.id); drafts = drafts.filter(x => x !== d); chosen.delete(d.id); save(); render(); } }, 'Reject'),
+      h('button', { class: 'primary', disabled: !!busy, onclick: () => publish([d]) }, 'Publish')));
 }
+
 function bookCard(b) {
-  const card = h('div', { class: 'card' }, head(b, [b.authors.join(', '), b.categories.join(', '), b.ext.toUpperCase()].filter(Boolean).join(' · ')));
+  const card = h('div', { class: 'card' }, h('div', { class: 'top' }, tick(b.id, render), head(b, [b.authors.join(', '), b.categories.join(', '), b.ext.toUpperCase()].filter(Boolean).join(' · '))));
   const edit = () => {
     const e = { ...b, author: b.authors.join(', '), category: b.categories.join(', ') };
-    fill(card, head(b, 'Editing'), form(e), photos(e), rightsFields(e), h('div', { class: 'row' }, h('button', { onclick: render }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
+    fill(card, head(b, 'Editing'), form(e), photos(e), rightsFields(e), h('div', { class: 'row' }, h('button', { onclick: render }, 'Cancel'), h('button', { class: 'primary', onclick: () => {
       if (!e.title.trim() || !e.rights) return toast('Title and right to share are needed');
       const { author, category, ...rest } = e;
-      const next = { ...rest, year: +e.year || undefined, authors: author.split(',').map(s => s.trim()).filter(Boolean), categories: category.split(',').map(s => s.trim()).filter(Boolean) };
-      try { shelf = await changeShelf('Shelf: edit ' + next.title, l => l.map(x => x.id === b.id ? next : x)); toast('Saved'); render(); } catch (err) { toast(err.message); }
+      const next = { ...rest, year: +e.year || undefined, authors: split(author), categories: split(category) };
+      changeMany('Shelf: edit ' + next.title, l => l.map(x => x.id === b.id ? next : x), 'Saved');
     } }, 'Save')));
   };
-  let armed = false;
-  card.append(h('div', { class: 'row' }, h('button', { onclick: edit }, 'Edit'), h('button', { onclick: async ev => {
-    if (!armed) { armed = true; ev.target.textContent = 'Tap again to remove'; return; }
-    try {
-      shelf = await changeShelf('Shelf: remove ' + b.title, l => l.filter(x => x.id !== b.id));
-      const rel = await release(), asset = (await api('GET', `/releases/${rel.id}/assets?per_page=100`)).find(a => a.name === `${b.sha256}.${b.ext}`);
-      if (asset) await api('DELETE', '/releases/assets/' + asset.id);
-      toast('Removed from the shelf'); render();
-    } catch (e) { toast(e.message); }
-  } }, 'Unpublish')));
+  card.append(h('div', { class: 'row' }, h('button', { onclick: edit }, 'Edit'), armed('Unpublish', 'Tap again to remove', () => remove([b]))));
   return card;
+}
+
+// Move every selected book to one category in a single step.
+function moveBar(list, apply) {
+  const picked = list.filter(x => chosen.has(x.id));
+  if (!list.length) return null;
+  const select = h('select', { 'aria-label': 'Move selected to category', onchange: e => e.target.value && apply(picked, e.target.value) }, h('option', { value: '' }, 'Move to category…'), known().map(k => h('option', { value: k }, k)));
+  return h('div', { class: 'card bulk' }, h('div', { class: 'row' },
+    h('button', { onclick: () => { const all = picked.length === list.length; list.forEach(x => all ? chosen.delete(x.id) : chosen.add(x.id)); render(); } }, picked.length === list.length ? 'Clear selection' : `Select all ${list.length}`)),
+    picked.length ? [h('p', { class: 'muted' }, `${picked.length} selected`), select] : null);
+}
+const more = list => list.length > shown ? h('button', { class: 'wide', onclick: () => { shown += 30; render(); } }, `Show more (${list.length - shown} left)`) : null;
+
+function waiting_() {
+  if (!drafts.length) return h('p', { class: 'muted' }, 'Nothing waiting.');
+  const good = drafts.filter(ready), picked = drafts.filter(d => chosen.has(d.id));
+  return [
+    h('button', { class: 'primary wide', disabled: !!busy || !good.length, onclick: () => publish(good) }, `Publish all ready (${good.length})`),
+    good.length < drafts.length ? h('p', { class: 'muted' }, `${drafts.length - good.length} still need a right to share. Books whose files prove it are marked already.`) : null,
+    moveBar(drafts, (list, k) => { list.forEach(d => { d.category = [k, ...split(d.category).filter(x => x !== k)].join(', '); }); chosen.clear(); save(); render(); }),
+    picked.length && !busy ? armed(`Reject ${picked.length} selected`, 'Tap again to reject', () => { picked.forEach(d => Admin.discard(d.id)); drafts = drafts.filter(d => !chosen.has(d.id)); chosen.clear(); save(); render(); }, 'wide') : null,
+    drafts.slice(0, shown).map(draftCard), more(drafts)];
+}
+
+function published() {
+  if (!shelf.length) return h('p', { class: 'muted' }, 'No books yet.');
+  const results = h('div');
+  const draw = () => {
+    const q = query.trim().toLowerCase();
+    const list = shelf.filter(b => (!only || b.categories.includes(only)) && (!q || `${b.title} ${b.authors.join(' ')} ${b.isbn || ''}`.toLowerCase().includes(q)));
+    const picked = list.filter(b => chosen.has(b.id));
+    fill(results,
+      moveBar(list, (books, k) => { const ids = new Set(books.map(b => b.id)); changeMany(`Shelf: move ${ids.size} books to ${k}`, l => l.map(x => ids.has(x.id) ? { ...x, categories: [k, ...x.categories.filter(c => c !== k)] } : x), 'Moved'); }),
+      picked.length ? armed(`Unpublish ${picked.length} selected`, 'Tap again to remove', () => remove(picked), 'wide') : null,
+      list.length ? list.slice(0, shown).map(bookCard) : h('p', { class: 'muted' }, 'No book matches.'), more(list));
+  };
+  draw();
+  return [h('input', { type: 'search', placeholder: 'Search title, author or ISBN', value: query, oninput: e => { query = e.target.value; draw(); } }),
+    h('select', { 'aria-label': 'Show one category', onchange: e => { only = e.target.value; draw(); } }, h('option', { value: '' }, 'All categories'), known().filter(k => shelf.some(b => b.categories.includes(k))).map(k => h('option', { value: k, selected: only === k }, k))),
+    results];
+}
+
+function categoryScreen() {
+  const name = h('input', { placeholder: 'New category name', maxLength: 40 });
+  const clean = v => v.replace(/,/g, ' ').trim();
+  const rename = (from, to) => {
+    custom = custom.filter(x => x !== from); if (to && !custom.includes(to)) custom.push(to); save();
+    changeMany(to ? `Shelf: rename ${from} to ${to}` : 'Shelf: remove category ' + from, l => l.map(b => b.categories.includes(from) ? { ...b, categories: [...new Set(b.categories.map(c => c === from ? to : c).filter(Boolean))] } : b), to ? 'Renamed' : 'Removed');
+  };
+  return [h('p', { class: 'muted' }, 'A category appears as a spine in VORQEN when a book has it first.'),
+    name, h('button', { class: 'wide', onclick: () => { const v = clean(name.value); if (!v || known().includes(v)) return toast('Type a new name'); custom.push(v); save(); render(); } }, 'Add category'),
+    known().map(k => {
+      const n = shelf.filter(b => b.categories.includes(k)).length, mine = !CATEGORIES[k];
+      const card = h('div', { class: 'card' }, h('b', {}, k), h('small', { class: 'muted' }, ` ${n} book${n === 1 ? '' : 's'}`));
+      if (n || mine) card.append(h('div', { class: 'row' }, h('button', { onclick: () => {
+        const box = h('input', { value: k, maxLength: 40 });
+        fill(card, box, h('div', { class: 'row' }, h('button', { onclick: render }, 'Cancel'), h('button', { class: 'primary', onclick: () => { const v = clean(box.value); if (v && v !== k) rename(k, v); else render(); } }, 'Save name')));
+      } }, 'Rename'), armed('Remove', 'Tap again', () => rename(k, ''))));
+      return card;
+    })];
 }
 
 function signIn() {
@@ -184,18 +371,27 @@ function signIn() {
     } }, 'Sign in'));
 }
 function render() {
+  const y = window.scrollY;
   const count = new Set(shelf.flatMap(b => b.categories)).size;
+  const go = t => () => { tab = t; shown = 30; chosen.clear(); render(); };
   fill(view, h('h1', {}, 'VORQEN Admin'),
     h('div', { class: 'stats' }, [[shelf.length, 'published'], [drafts.length, 'waiting'], [count, 'categories']].map(([n, l]) => h('div', {}, h('b', {}, String(n)), h('small', {}, l)))),
-    h('button', { class: 'primary wide', onclick: () => Admin.pick() }, '+ Add books'),
+    busy ? h('div', { class: 'card busy' }, h('p', { id: 'busy-text' }, busy.text), h('progress', { id: 'busy-bar', max: 100, value: busy.part }), h('button', { class: 'wide', onclick: e => { stopping = true; e.target.textContent = 'Stopping after this book…'; } }, 'Stop'))
+      : h('button', { class: 'primary wide', onclick: () => Admin.pick() }, '+ Add books (pick as many as you like)'),
     h('p', { class: 'muted' }, 'The shelf is public: anyone can download it. Publish only public domain, openly licensed, your own, or permitted books.'),
-    h('div', { class: 'row' }, h('button', { class: tab === 'add' ? 'primary' : '', onclick: () => { tab = 'add'; render(); } }, 'Waiting'), h('button', { class: tab === 'books' ? 'primary' : '', onclick: () => { tab = 'books'; render(); } }, 'Published')),
-    tab === 'add' ? (drafts.length ? drafts.map(draftCard) : h('p', { class: 'muted' }, 'Nothing waiting.')) : (shelf.length ? shelf.map(bookCard) : h('p', { class: 'muted' }, 'No books yet.')),
+    h('div', { class: 'row' }, [['add', 'Waiting'], ['books', 'Published'], ['cats', 'Categories']].map(([t, l]) => h('button', { class: tab === t ? 'primary' : '', onclick: go(t) }, l))),
+    tab === 'add' ? waiting_() : tab === 'books' ? published() : categoryScreen(),
     h('button', { class: 'wide', onclick: () => { Admin.signOut(); shelf = []; signIn(); } }, 'Sign out'));
+  window.scrollTo(0, y);
 }
 async function refresh() {
   fill(view, h('p', {}, 'Loading your shelf…'));
-  try { shelf = (await readShelf()).books; render(); }
+  try {
+    shelf = (await readShelf()).books;
+    await restore();
+    if (drafts.length) tab = 'add';
+    render();
+  }
   catch (e) { fill(view, h('p', {}, e.message), h('button', { class: 'wide', onclick: refresh }, 'Retry'), h('button', { class: 'wide', onclick: () => { Admin.signOut(); signIn(); } }, 'Sign out')); }
 }
 if (Admin.signedIn()) refresh(); else signIn();

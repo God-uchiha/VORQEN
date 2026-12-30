@@ -178,7 +178,7 @@ const Catalog = (() => {
     if (cached && Date.now() - cached.at < 3e4) return cached.data;
     const c = new AbortController(), timer = setTimeout(() => c.abort(), 15000);
     try {
-      const r = await fetch(SHELF_NOW, { signal: c.signal, cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } });
+      const r = await fetch(SHELF_NOW, { signal: c.signal, cache: 'no-cache', headers: { Accept: 'application/vnd.github.raw+json' } });
       if (r.ok) {
         const data = await r.json();
         await Store.put('cache', { id: SHELF_NOW, at: Date.now(), data });

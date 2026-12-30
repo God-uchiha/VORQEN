@@ -16,6 +16,7 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.webkit.*;
 import android.widget.FrameLayout;
+import android.view.WindowManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -38,7 +39,7 @@ public class AdminActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        uploads = new File(getCacheDir(), "uploads");
+        uploads = new File(getFilesDir(), "uploads"); // not the cache: waiting books must survive
         uploads.mkdirs();
         web = new WebView(this);
         FrameLayout root = new FrameLayout(this);
@@ -207,6 +208,15 @@ public class AdminActivity extends Activity {
                 }
             });
         }
+        @JavascriptInterface public boolean has(String id) {
+            try { return local(id).isFile(); } catch (IOException e) { return false; }
+        }
+        @JavascriptInterface public void awake(boolean on) {
+            runOnUiThread(() -> {
+                if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
         @JavascriptInterface public void discard(String id) {
             try { local(id).delete(); } catch (IOException ignored) {}
         }
@@ -226,6 +236,7 @@ public class AdminActivity extends Activity {
             int count = data.getClipData() != null ? data.getClipData().getItemCount() : 1;
             for (int i = 0; i < count; i++) {
                 Uri uri = data.getClipData() != null ? data.getClipData().getItemAt(i).getUri() : data.getData();
+                if (count > 1) js("window.onCopying&&onCopying(" + (i + 1) + "," + count + ")");
                 try { picked.put(copy(uri)); }
                 catch (Exception e) { js("onPickError(" + JSONObject.quote(String.valueOf(e.getMessage())) + ")"); }
             }
@@ -267,6 +278,7 @@ public class AdminActivity extends Activity {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         File temp = File.createTempFile("book", ".tmp", uploads);
         long size = 0;
+        temp.deleteOnExit();
         try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(temp)) {
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) {

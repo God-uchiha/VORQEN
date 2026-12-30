@@ -42,7 +42,7 @@ const App = (() => {
       const spines = [['All', books.length], ...[...groups].map(([k, l]) => [k, l.length])];
       fill(body,
         h('div', { class: 'spines' }, spines.map(([k, n], i) => h('button', { class: k === libraryPick ? 'on' : '', 'aria-label': `${k}, ${n} books`, style: `--hue:${(i * 53 + 12) % 360};--tall:${132 + (i * 29) % 34}px`, onclick: () => { libraryPick = k; draw(); } }, h('span', {}, k), h('small', {}, String(n))))),
-        libraryPick === 'All' ? [...groups].map(([k, l]) => [h('h3', {}, k), ledge(l)]) : grid(groups.get(libraryPick)));
+        libraryPick === 'All' ? [...groups].map(([k, l]) => [h('h3', {}, k), ledge(l.slice(0, 20))]) : grid(groups.get(libraryPick)));
       Motion.scan(el.parentNode);
     }
     const run = () => Catalog.shelf().then(list => {
