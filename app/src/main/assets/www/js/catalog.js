@@ -68,17 +68,17 @@ const Catalog = (() => {
     };
   }
 
-  async function gutendex({ q, topic, lang, page = 1, sort, ids }) {
+  async function gutendex({ q, topic, lang, page = 1, sort, ids }, wait) {
     const p = new URLSearchParams({ page });
     if (q) p.set('search', q);
     if (topic) p.set('topic', topic);
     if (lang) p.set('languages', lang);
     if (sort) p.set('sort', sort);
     if (ids) p.set('ids', ids);
-    const d = await getJSON(`${GUT}/?${p}`);
+    const d = await getJSON(`${GUT}/?${p}`, wait);
     return { books: d.results.map(fromGutendex), more: !!d.next };
   }
-  async function openLibrary({ q, title, author, subject, lang, from, to, page = 1, sort, free, isbn }) {
+  async function openLibrary({ q, title, author, subject, lang, from, to, page = 1, sort, free, isbn }, wait) {
     const parts = [];
     if (isbn) parts.push('isbn:' + isbn);
     if (q) parts.push(q);
@@ -92,16 +92,16 @@ const Catalog = (() => {
     const p = new URLSearchParams({ q: parts.join(' ') || 'subject:fiction', page, limit: 20,
       fields: 'key,title,author_name,author_key,cover_i,first_publish_year,language,subject,ebook_access,ia,ratings_average,ratings_count' });
     if (sort) p.set('sort', sort);
-    const d = await getJSON(`${OL}/search.json?${p}`);
+    const d = await getJSON(`${OL}/search.json?${p}`, wait);
     return { books: d.docs.map(fromOpenLibrary), more: page * 20 < d.numFound };
   }
-  async function google({ q, title, author, subject, lang, page = 1, isbn }) {
+  async function google({ q, title, author, subject, lang, page = 1, isbn }, wait) {
     const terms = [isbn && 'isbn:' + isbn, q, title && 'intitle:' + title, author && 'inauthor:' + author, subject && 'subject:' + subject].filter(Boolean).join(' ');
     const p = new URLSearchParams({ q: terms || 'subject:fiction', startIndex: (page - 1) * 20, maxResults: 20 });
     if (lang) p.set('langRestrict', lang);
     const key = await Store.setting('googleKey', '');
     if (key) p.set('key', key);
-    const d = await getJSON(`${GB}?${p}`);
+    const d = await getJSON(`${GB}?${p}`, wait);
     return { books: (d.items || []).map(fromGoogle), more: page * 20 < d.totalItems };
   }
   async function openAccess(page = 1) {
@@ -209,18 +209,29 @@ const Catalog = (() => {
   }
 
   // Search every source; one failing source never hides the others.
-  async function search(f) {
+  async function search(f, onBooks) {
     const isbn = isbnOf(f.isbn || f.q);
     if (isbn) f = { ...f, q: '', isbn };
     const jobs = [];
+    // One quick try each: a slow library must not hold the screen.
+    const wait = { tries: 1, timeout: 15000 };
     const yearFilter = f.from || f.to;
     const use = s => !f.source || f.source === s;
     if (!f.source && !isbn) jobs.push(['VORQEN Shelf', shelfSearch(f).then(books => ({ books }))]);
     // Gutendex has no publication year, title-only or author-only filters.
-    if (use('gutenberg') && !yearFilter && !isbn) jobs.push(['Project Gutenberg', gutendex({ q: [f.q, f.title, f.author].filter(Boolean).join(' '), topic: f.subject, lang: f.lang, page: f.page })
+    if (use('gutenberg') && !yearFilter && !isbn) jobs.push(['Project Gutenberg', gutendex({ q: [f.q, f.title, f.author].filter(Boolean).join(' '), topic: f.subject, lang: f.lang, page: f.page }, wait)
       .then(r => ({ ...r, books: r.books.filter(b => (!f.title || b.title.toLowerCase().includes(f.title.toLowerCase())) && (!f.author || b.authors.join(' ').toLowerCase().includes(f.author.toLowerCase()))) }))]);
-    if (use('openlibrary')) jobs.push(['Open Library', openLibrary(f)]);
-    if (use('google') && !yearFilter && !f.free) jobs.push(['Google Books', google(f)]);
+    if (use('openlibrary')) jobs.push(['Open Library', openLibrary(f, wait)]);
+    if (use('google') && !yearFilter && !f.free) jobs.push(['Google Books', google(f, wait)]);
+    const keyOf = b => (b.title + '|' + (b.authors[0] || '')).toLowerCase().replace(/[^\p{L}\p{N}|]/gu, '');
+    const wanted = b => !f.free || b.file || b.access === 'check';
+    // Hand over results as they arrive, starting with books already seen on this phone.
+    if (onBooks) {
+      const shown = new Set();
+      const give = list => { const fresh = list.filter(b => wanted(b) && !shown.has(keyOf(b)) && shown.add(keyOf(b))); if (fresh.length) onBooks(fresh); };
+      if ((f.page || 1) === 1 && (f.q || f.title || f.author || f.subject) && !f.source && !f.lang && !yearFilter && !isbn) jobs.unshift(['This phone', local(f).then(list => ({ books: list.slice(0, 12) }))]);
+      jobs.forEach(j => j[1].then(r => give(r.books), () => {}));
+    }
     const done = await Promise.allSettled(jobs.map(j => j[1]));
     const lists = [], errors = [];
     let more = false;
@@ -232,7 +243,7 @@ const Catalog = (() => {
     for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) {
       const b = l[i];
       if (!b || (f.free && !(b.file || b.access === 'check'))) continue;
-      const k = (b.title + '|' + (b.authors[0] || '')).toLowerCase().replace(/[^\p{L}\p{N}|]/gu, '');
+      const k = keyOf(b);
       if (!seen.has(k)) { seen.add(k); books.push(b); }
     }
     if (books.length) remember(books);

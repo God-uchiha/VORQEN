@@ -163,7 +163,7 @@ async function lookUp(d, chosen) {
   try { d.info = await Autofill.fill(d, guessCategory, chosen) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : d.options?.length ? 'Which book is it? Tap one below.' : 'Not found online. Type the book name in Title, then tap Fill details.'; }
   catch { d.info = 'Could not look it up. Check your internet, then tap Fill details.'; }
 }
-async function describe(file) {
+async function describe(file, info) {
   const d = { ...file, title: Autofill.fromName(file.name), fromName: true, author: '', category: '', language: '', year: '', isbn: '', publisher: '', description: '', cover: '', rights: '', note: '' };
   if (file.ext === 'epub' && file.size < 150e6) try {
     const book = await Epub.load(await (await fetch('/files/' + file.id)).arrayBuffer());
@@ -172,7 +172,12 @@ async function describe(file) {
     const art = await book.cover();
     if (art) d.cover = await shrink(art).catch(() => '');
   } catch (e) { d.error = e.message; }
-  await lookUp(d);
+  if (info) {
+    // A library already told us what this is, which beats guessing.
+    Object.assign(d, { fromName: false, title: info.title, author: info.authors.join(', '), language: lang2(info.language) || d.language, year: info.year || d.year,
+      description: info.description || d.description, category: guessCategory(info.subjects, info.title) || d.category, rights: info.rights || d.rights, note: info.note || d.note,
+      info: info.rights ? '' : 'From the Internet Archive. Check the book really is this old, then choose why you may share it.' });
+  } else await lookUp(d);
   if (file.ext === 'pdf' && file.size < 80e6) try {
     const art = await Convert.covers(new Uint8Array(await (await fetch('/files/' + file.id)).arrayBuffer()));
     // The pages of this very file beat a picture found online.
@@ -193,8 +198,23 @@ function begin(text) { busy = { text, part: 0 }; stopping = false; Admin.awake?.
 function end() { busy = null; Admin.awake?.(false); writeDrafts(); render(); }
 window.onCopying = (n, of) => { if (!busy) begin(''); note(`Copying file ${n} of ${of}…`, 0); };
 
-const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const twin = d => shelf.find(b => same(b.title, d.title) && (!d.author || same(b.authors.join(', '), d.author)));
+// The same book under a slightly different file or title is still the same book.
+const plainWords = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const titleKey = t => {
+  const volume = /\b(vol|volume|part|book|tome)\b\W*([0-9ivxl]+)\b/i.test(t);
+  return plainWords(volume ? t : String(t).split(/[:;(\[]| - /)[0]).replace(/^(the|a|an) /, '');
+};
+const LANG2 = { eng: 'en', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de', spa: 'es', ita: 'it', por: 'pt', chi: 'zh', zho: 'zh', jpn: 'ja', hin: 'hi', english: 'en', french: 'fr', german: 'de' };
+const lang2 = l => { const k = String(l || '').toLowerCase(); return LANG2[k] || k.slice(0, 2); };
+function sameBook(a, b) {
+  if (!titleKey(a.title) || titleKey(a.title) !== titleKey(b.title)) return false;
+  if (a.language && b.language && lang2(a.language) !== lang2(b.language)) return false;
+  const one = plainWords((a.authors || []).join(' ')), two = plainWords((b.authors || []).join(' ')).split(' ');
+  return !one || !two[0] || one.split(' ').some(w => w.length > 2 && two.includes(w));
+}
+const asBook = d => ({ title: d.title, authors: d.authors || split(d.author), language: d.language });
+const inApp = b => shelf.find(s => sameBook(s, asBook(b)));
+const twin = d => shelf.find(s => s.sha256 !== d.id && sameBook(s, asBook(d)));
 const queue = [];
 let reading = false;
 window.onPicked = async files => {
@@ -216,7 +236,7 @@ window.onPicked = async files => {
       continue;
     }
     const d = await describe(f);
-    if (twin(d)) d.info = 'A book with this title is already on your shelf. Check before publishing.';
+    if (twin(d)) d.info = 'This book is already in the app, so it will not be published again.';
     drafts.push(d);
     save();
   }
@@ -268,9 +288,16 @@ const entryFor = (d, url, extra) => ({ id: 'vq-' + d.id.slice(0, 24), sha256: d.
 
 // Upload one by one; list them ten at a time, so a stop or a dropped connection keeps what is already done.
 async function publish(list) {
-  list.forEach(d => { d.error = !d.title.trim() ? 'Add a title' : !d.rights ? 'Choose why you may share this book' : ''; });
-  const todo = list.filter(ready);
-  if (!todo.length) return render();
+  const taking = [];
+  list.forEach(d => {
+    d.error = !d.title.trim() ? 'Add a title' : !d.rights ? 'Choose why you may share this book' : '';
+    d.twin = false;
+    if (d.error) return;
+    if (!d.anyway && (twin(d) || taking.some(x => sameBook(asBook(x), asBook(d))))) { d.twin = true; d.error = 'Already in the app, so it was not published.'; return; }
+    taking.push(d);
+  });
+  const todo = taking;
+  if (!todo.length) { if (list.some(d => d.twin)) toast('Already in the app'); return render(); }
   begin('Connecting…');
   let published = 0, batch = [];
   const warnings = [];
@@ -379,6 +406,7 @@ function draftCard(d) {
   return h('div', { class: 'card draft' }, h('div', { class: 'top' }, tick(d.id, render), head(d, [d.author, d.category, d.ext.toUpperCase(), fmtBytes(d.size)].filter(Boolean).join(' · '))),
     d.error || d.info ? h('p', { class: d.error ? 'bad' : 'muted' }, d.error || d.info) : null,
     picks.length ? picks : null,
+    d.twin ? h('button', { class: 'wide', onclick: () => { d.anyway = true; publish([d]); } }, 'It is a different edition: publish anyway') : null,
     rightsFields(d, render),
     more ? [form(d), photos(d), h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; ev.target.textContent = 'Looking up…'; d.fromName = false; await lookUp(d); save(); render(); } }, 'Fill details')] : null,
     h('div', { class: 'row' }, h('button', { onclick: () => toggle(d.id) }, more ? 'Hide details' : 'Details'),
@@ -485,8 +513,8 @@ function render() {
     busy ? h('div', { class: 'card busy' }, h('p', { id: 'busy-text' }, busy.text), h('progress', { id: 'busy-bar', max: 100, value: busy.part }), h('button', { class: 'wide', onclick: e => { stopping = true; e.target.textContent = 'Stopping after this book…'; } }, 'Stop'))
       : h('button', { class: 'primary wide', onclick: () => Admin.pick() }, '+ Add books (pick as many as you like)'),
     h('p', { class: 'muted' }, 'The shelf is public: anyone can download it. Publish only public domain, openly licensed, your own, or permitted books.'),
-    h('div', { class: 'row' }, [['add', 'Waiting'], ['books', 'Published'], ['cats', 'Categories']].map(([t, l]) => h('button', { class: tab === t ? 'primary' : '', onclick: go(t) }, l))),
-    tab === 'add' ? waiting_() : tab === 'books' ? published() : categoryScreen(),
+    h('div', { class: 'row tabs' }, [['add', 'Waiting'], ['web', 'From link'], ['books', 'Published'], ['cats', 'Categories']].map(([t, l]) => h('button', { class: tab === t ? 'primary' : '', onclick: go(t) }, l))),
+    tab === 'add' ? waiting_() : tab === 'web' ? webScreen() : tab === 'books' ? published() : categoryScreen(),
     h('button', { class: 'wide', onclick: () => { Admin.signOut(); shelf = []; signIn(); } }, 'Sign out'));
   window.scrollTo(0, y);
 }

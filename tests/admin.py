@@ -18,6 +18,7 @@ const every = () => releases.flatMap(r => r.assets); window.__releases = release
 const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : JSON.stringify(d)), 5);
 window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
+  fetch(id, url, ext) { (window.__fetched ||= []).push(url); setTimeout(() => onApi(id, 200, JSON.stringify({ id: 'f'.repeat(63) + __fetched.length, name: 'book', ext, size: 900 })), 5) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
     __log.push(method + ' ' + path); const b = body && JSON.parse(body);
@@ -51,6 +52,9 @@ def route(r):
     if u.startswith("https://openlibrary.org/works/OL1W/editions.json"):
         return r.fulfill(headers=cors, json={"entries": [{"isbn_13": ["9780000000002"], "publishers": ["Anderer"], "languages": [{"key": "/languages/ger"}]}, {"isbn_13": ["9780000000019"], "publishers": ["North Press"], "publish_date": "1998", "languages": [{"key": "/languages/eng"}]}]})
     if u == "https://openlibrary.org/works/OL1W.json": return r.fulfill(headers=cors, json={"description": {"value": "About quiet. https://x.example"}})
+    if u.startswith("https://gutendex.com/books/"):
+        book = lambda i, t: {"id": i, "title": t, "authors": [{"name": "Vale, Mara"}], "languages": ["en"], "copyright": False, "subjects": ["Poetry"], "bookshelves": [], "formats": {"application/epub+zip": f"https://www.gutenberg.org/ebooks/{i}.epub3.images"}}
+        return r.fulfill(headers=cors, json={"next": None, "results": [book(1, "Night Poems"), book(2, "Morning Songs"), {**book(3, "Locked"), "copyright": True}]})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
     if path.startswith("files/" + "e" * 64): return r.fulfill(body=PDF)
@@ -143,5 +147,18 @@ with sync_playwright() as p:
     page.wait_for_function if False else page.wait_for_selector("text=Nothing waiting")
     info = page.evaluate("[__releases.map(r => r.tag_name + ':' + r.assets.length).join(), __shelf.books.map(b => b.url.split('/').at(-2)).join()]")
     check("a full release starts the next one " + str(info), page.evaluate("__releases.length") > before and "shelf-2" in info[1])
+    page.evaluate("SLOTS = 1000; drafts = []; tab = 'web'; shelf = [{ id: 'vq-1', sha256: 'a'.repeat(64), title: 'The Night Poems: a collection', authors: ['Mara Vale'], language: 'eng', categories: ['Poetry'], ext: 'epub' }]; window.__shelf = null; render()")
+    page.fill("input[type=search]", "https://evil.example/books"); page.click("text=Find books")
+    check("other websites are refused", page.is_visible("text=I can only take books from"))
+    page.fill("input[type=search]", "https://www.gutenberg.org/ebooks/search/?query=poems"); page.click("text=Find books"); page.wait_for_selector(".found")
+    check("a link lists free books and marks ones already in the app", page.locator(".found").count() == 2 and page.locator(".found.there").count() == 1)
+    page.screenshot(path="/tmp/web.png")
+    page.click("text=Select all 1"); page.click("text=Publish selected (1)"); page.wait_for_selector("text=Published >> nth=0"); page.wait_for_timeout(3000)
+    page.wait_for_timeout(500)
+    check("a selected book is downloaded and published", page.evaluate("__fetched.length === 1 && __shelf.books.length >= 1 && __shelf.books.some(b => b.rights === 'public-domain')"))
+    page.evaluate("drafts = []; tab = 'add'; onPicked([{ id: '%s', name: 'night.txt', ext: 'txt', size: 900 }])" % ("9" * 64)); page.wait_for_selector(".card.draft")
+    page.evaluate("Object.assign(drafts[0], { title: 'Night Poems', author: 'Mara Vale', language: 'en', rights: 'own' }); shelf = [{ id: 'vq-1', sha256: 'a'.repeat(64), title: 'Night Poems', authors: ['Mara Vale'], categories: [], ext: 'epub' }]; window.__shelf = null; publish([...drafts])")
+    page.wait_for_selector("text=Already in the app, so it was not published")
+    check("a book already in the app is not published again", page.evaluate("!window.__shelf"))
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)

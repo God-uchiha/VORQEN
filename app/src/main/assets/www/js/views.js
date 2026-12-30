@@ -87,7 +87,30 @@ const App = (() => {
   }
   const ranked = (b, i) => h('button', { class: 'ranked', onclick: () => detail(b) }, h('em', {}, String(i + 1).padStart(2, '0')), cover(b), h('div', {}, h('b', {}, b.title), h('span', {}, author(b))));
   const plate = (b, i) => h('button', { class: 'plate' + (i ? '' : ' lead'), onclick: () => detail(b) }, cover(b), h('b', {}, b.title), h('span', {}, author(b)));
-  const tiles = (entries, open) => h('div', { class: 'tiles' }, entries.map(([label, value], i) => h('button', { style: `--hue:${(i * 47 + 8) % 360}`, onclick: () => open(value) }, label)));
+  // Line drawings for the genre covers, on a 48 x 48 grid.
+  const ART = {
+    Fiction: 'M6 10c7-3 13-2 18 2 5-4 11-5 18-2v28c-7-3-13-2-18 2-5-4-11-5-18-2zM24 12v28',
+    Mystery: 'M21 7a14 14 0 1 0 0 28 14 14 0 1 0 0-28M31 31l11 11M17 17a5 5 0 1 1 6 6l-1 3M22 30v.5',
+    'Science fiction': 'M24 12a12 12 0 1 0 0 24 12 12 0 1 0 0-24M10 31c-5 4-6 7-3 8 5 2 17-3 27-10s15-14 11-16c-2-1-5 0-8 2M39 6v4M37 8h4M8 12h.5',
+    Fantasy: 'M10 42V20l5-4 5 4v6h8v-6l5-4 5 4v22zM21 42v-7a3 3 0 0 1 6 0v7M15 16V6l7 3-7 3M33 16V8',
+    Romance: 'M24 40C12 32 6 25 6 17a9 9 0 0 1 18-3 9 9 0 0 1 18 3c0 8-6 15-18 23zM34 16c-1-2-3-3-5-2',
+    Adventure: 'M24 5a19 19 0 1 0 0 38 19 19 0 1 0 0-38M31 17l-4 10-10 4 4-10zM24 8v3M24 37v3M8 24h3M37 24h3',
+    History: 'M8 15L24 6l16 9zM11 19v17M19 19v17M29 19v17M37 19v17M7 40h34M9 36h30',
+    Philosophy: 'M14 6h20M14 42h20M16 6c0 10 16 12 16 18S16 32 16 42M32 6c0 10-16 12-16 18s16 8 16 18'
+  };
+  const drawing = d => {
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+    svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', d); svg.append(path);
+    return svg;
+  };
+  const INKS = ['#7a2e2a', '#1f2d4d', '#14505a', '#4b2a62', '#8c3b54', '#2f5233', '#8a5a1c', '#33333d'];
+  // Genres stand as cloth-bound volumes with a gilt emblem.
+  const genreShelf = (names, open) => h('div', { class: 'volumes' }, names.map((g, i) => h('button', { style: `--ink-c:${INKS[i % INKS.length]}`, onclick: () => open(g.toLowerCase()) },
+    h('span', { class: 'emblem' }, drawing(ART[g])), h('b', {}, g), h('small', {}, 'No. ' + String(i + 1).padStart(2, '0')))));
+  // Languages are postage stamps that greet you.
+  const stamps = open => h('div', { class: 'stamps' }, [['Français', 'fr', 'Bonjour', '#2b4a8b'], ['Deutsch', 'de', 'Hallo', '#6d5a12'], ['Español', 'es', 'Hola', '#a3321f'], ['Italiano', 'it', 'Ciao', '#1f6b43'],
+    ['Português', 'pt', 'Olá', '#0f6170'], ['中文', 'zh', '你好', '#9b1f2e'], ['日本語', 'ja', 'こんにちは', '#4a3a86'], ['हिन्दी', 'hi', 'नमस्ते', '#a4541a']].map(([name, code, hello, colour]) =>
+    h('button', { style: `--ink-c:${colour}`, lang: code, onclick: () => open(code) }, h('span', { class: 'paper' }, h('em', {}, hello), h('b', {}, name), h('i', {}, code.toUpperCase())))));
 
   async function home() {
     const name = await Store.setting('name', '');
@@ -120,8 +143,8 @@ const App = (() => {
       shelf('Underrated books', async () => (await Catalog.openLibrary({ subject: 'classics', sort: 'rating', lang })).books.filter(b => b.ratings >= 2 && b.ratings <= 60), 'Well rated by a small number of Open Library readers'),
       favourite ? shelf('Books you might like', async () => (await Catalog.search({ author: favourite })).books.filter(b => !known.has(b.id)), 'More from ' + favourite) : null,
       shelf('Recommended for you', async () => (await gut({ topic: taste || 'fiction' })).filter(b => !known.has(b.id)), taste ? 'Because you saved books about ' + taste : 'Save a few books and this shelf adapts to them'),
-      h('section', {}, h('h2', {}, 'Genre collections'), tiles(GENRES.slice(0, 8).map(g => [g, g.toLowerCase()]), g => explore({ subject: g }))),
-      h('section', {}, h('h2', {}, 'International collections'), tiles([['Français', 'fr'], ['Deutsch', 'de'], ['Español', 'es'], ['Italiano', 'it'], ['Português', 'pt'], ['中文', 'zh'], ['日本語', 'ja'], ['हिन्दी', 'hi']], l => explore({ lang: l }))),
+      h('section', {}, h('h2', {}, 'Genre collections'), genreShelf(GENRES.slice(0, 8), g => explore({ subject: g }))),
+      h('section', {}, h('h2', {}, 'International collections'), stamps(l => explore({ lang: l }))),
       shelf('Recently added', () => gut({ sort: 'descending' }), 'Newest on Project Gutenberg'),
       shelf('Discover new authors', async () => {
         const mine = new Set(books.flatMap(b => b.authors || []));
@@ -157,11 +180,18 @@ const App = (() => {
     const seen = new Set();
     async function run() {
       status.replaceChildren(h('p', { class: 'muted' }, 'Searching…')); more.disabled = true;
-      const r = await Catalog.search({ ...f, page });
+      const add = books => {
+        if (mine !== gen) return;
+        const fresh = books.filter(b => !seen.has(b.id) && seen.add(b.id));
+        if (!fresh.length) return;
+        all.append(...fresh.map(card)); Motion.scan(view);
+        status.replaceChildren(h('p', { class: 'muted' }, 'Still searching more libraries…'));
+      };
+      const r = await Catalog.search({ ...f, page }, add);
       if (mine !== gen) return;
       status.replaceChildren(...r.errors.map(e => h('div', { class: 'error' }, e, h('button', { onclick: run }, 'Retry'))));
-      all.append(...r.books.filter(b => !seen.has(b.id) && seen.add(b.id)).map(card));
-      Motion.scan(view);
+      if (!seen.size) add(r.books); // the offline copy, when every library failed
+      status.replaceChildren(...r.errors.map(e => h('div', { class: 'error' }, e, h('button', { onclick: run }, 'Retry'))));
       more.hidden = !r.more; more.disabled = false;
       if (!seen.size && !r.errors.length) status.replaceChildren(empty('No matches', 'Try fewer filters or a different spelling.'));
     }

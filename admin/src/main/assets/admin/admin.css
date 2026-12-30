@@ -27,3 +27,7 @@ input.tick{width:26px;min-width:26px;height:26px;min-height:26px;margin:0;accent
 .art img{width:100%;height:100%;object-fit:cover}
 .art img.auto{filter:blur(4px) brightness(.55);transform:scale(1.15) scaleX(-1)}
 .slot.spine .art{width:24px}
+
+.row{flex-wrap:wrap}
+.found{display:flex;align-items:center;gap:10px}.found .head{flex:1;min-width:0}.found.there{opacity:.55}
+.row.tabs{flex-wrap:nowrap;gap:4px}.row.tabs button{flex:1;padding-left:2px;padding-right:2px;font-size:.82rem}

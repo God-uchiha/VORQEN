@@ -35,12 +35,12 @@ const plain = s => String(s || '')
   .replace(/\(\s*\)/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
 // Network with timeout, one retry and a small offline cache.
-async function getJSON(url, { ttl = 36e5 } = {}) {
+async function getJSON(url, { ttl = 36e5, tries = 2, timeout = 20000 } = {}) {
   const cached = await Store.get('cache', url);
   if (cached && Date.now() - cached.at < ttl) return cached.data;
   let err;
-  for (let i = 0; i < 2; i++) {
-    const c = new AbortController(), timer = setTimeout(() => c.abort(), 20000);
+  for (let i = 0; i < tries; i++) {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), timeout);
     try {
       const r = await fetch(url, { signal: c.signal });
       if (!r.ok) { err = new Error(r.status === 429 ? 'Catalog is rate limiting requests' : 'Catalog error ' + r.status); if (r.status < 500) break; continue; }

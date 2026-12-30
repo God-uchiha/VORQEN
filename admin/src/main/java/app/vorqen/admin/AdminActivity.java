@@ -188,6 +188,42 @@ public class AdminActivity extends Activity {
             }).start();
         }
 
+        /** Downloads a book from one of the two open libraries. No key is sent. */
+        @JavascriptInterface public void fetch(int id, String address, String ext) {
+            new Thread(() -> {
+                try {
+                    if (!ext.matches("epub|pdf")) throw new IOException("Not allowed");
+                    URL url = new URL(address);
+                    HttpURLConnection c = null;
+                    for (int hop = 0; hop < 6; hop++) {
+                        String host = url.getHost();
+                        boolean library = host.equals("gutenberg.org") || host.equals("www.gutenberg.org") || host.equals("archive.org") || host.endsWith(".archive.org");
+                        if (!library) throw new IOException("Not an allowed library");
+                        if (!url.getProtocol().equals("https")) url = new URL("https", host, url.getFile());
+                        c = (HttpURLConnection) url.openConnection();
+                        c.setInstanceFollowRedirects(false); // every step is checked
+                        c.setConnectTimeout(20000);
+                        c.setReadTimeout(60000);
+                        c.setRequestProperty("User-Agent", "VORQEN-Admin");
+                        int status = c.getResponseCode();
+                        if (status >= 300 && status < 400) { url = new URL(url, c.getHeaderField("Location")); c.disconnect(); continue; }
+                        if (status != 200) throw new IOException("The library answered with error " + status);
+                        long total = c.getContentLengthLong();
+                        int[] shown = {-1};
+                        JSONObject got = keep(c.getInputStream(), "The book", ext, done -> {
+                            int pct = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
+                            if (pct != shown[0]) js("onProgress(" + id + "," + (shown[0] = pct) + ")");
+                        });
+                        reply(id, 200, got.toString());
+                        return;
+                    }
+                    throw new IOException("Too many redirects");
+                } catch (Exception e) {
+                    reply(id, 0, String.valueOf(e.getMessage()));
+                }
+            }).start();
+        }
+
         @JavascriptInterface public void pick() {
             runOnUiThread(() -> {
                 try {
@@ -284,17 +320,22 @@ public class AdminActivity extends Activity {
         }
         String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
         if (!ext.matches("epub|pdf|txt")) throw new IOException(name + ": only EPUB, PDF and TXT");
+        try (InputStream in = getContentResolver().openInputStream(uri)) { return keep(in, name, ext, null); }
+    }
+
+    private JSONObject keep(InputStream source, String name, String ext, java.util.function.LongConsumer progress) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         File temp = File.createTempFile("book", ".tmp", uploads);
         long size = 0;
         temp.deleteOnExit();
-        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(temp)) {
+        try (InputStream in = source; OutputStream out = new FileOutputStream(temp)) {
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) {
                 size += n;
                 if (size > 1_000_000_000L) { temp.delete(); throw new IOException(name + " is over 1 GB"); }
                 digest.update(buf, 0, n);
                 out.write(buf, 0, n);
+                if (progress != null) progress.accept(size);
             }
         }
         byte[] head = new byte[5];
