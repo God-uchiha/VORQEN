@@ -6,7 +6,9 @@ const App = (() => {
   // Project Gutenberg IDs chosen by hand.
   const PICKS = '1342,84,2701,1661,11,98,174,345,1232,2554,64317,5200';
 
-  const author = b => b.authors?.join(', ') || 'Unknown author';
+  // Catalogs write names like "孙武 (Sun Tzu)"; show the readable one.
+  const readable = n => String(n).replace(/^[^A-Za-z\u00C0-\u024F]+\(([^)]*[A-Za-z][^)]*)\)$/, '$1');
+  const author = b => b.authors?.map(readable).join(', ') || 'Unknown author';
   function cover(b) {
     const fallback = h('div', { class: 'fallback' }, h('b', {}, b.title), h('i', {}, author(b)));
     fallback.style.setProperty('--hue', [...b.title].reduce((a, c) => a + c.charCodeAt(0), 0) % 360);
@@ -214,7 +216,7 @@ const App = (() => {
   function book3d(b) {
     let turn = -28, tilt = 6, from = null, speed = 0, gliding = 0;
     const art = b.cover ? b.cover.replace(/(covers\.openlibrary\.org\/b\/id\/\d+)-M\.jpg/, '$1-L.jpg') : '';
-    const wrap = () => art && h('i', { class: 'wrap', style: `background-image:url("${encodeURI(art)}")` });
+    const wrap = () => art && h('i', { class: 'jacket', style: `background-image:url("${encodeURI(art)}")` });
     const photo = src => h('img', { src, alt: '' });
     const front = cover({ ...b, cover: art });
     front.classList.add('face', 'front');
@@ -305,7 +307,11 @@ const App = (() => {
         book.authorBio && h('section', {}, h('h2', {}, 'About the author'), h('p', {}, book.authorBio)),
         book.subjects?.length ? h('div', { class: 'chips wrap' }, book.subjects.map(s => h('button', { onclick: () => { closeSheet(); explore({ subject: s.split(' -- ')[0] }); } }, s))) : null,
         book.work && !loading ? (sheet._editions ||= editionList(book.work)) : null,
-        book.authors?.[0] && !loading ? (sheet._related ||= shelf('More by ' + book.authors[0], async () => (await Catalog.search({ author: book.authors[0] })).books.filter(x => x.id !== book.id).slice(0, 12))) : null);
+        book.authors?.[0] && !loading ? (sheet._related ||= shelf('More by ' + readable(book.authors[0]), async () => {
+          const lang = { eng: 'en' }[book.language] || book.language?.slice(0, 2), title = book.title.toLowerCase();
+          const found = (await Catalog.search({ author: book.authors[0], lang })).books;
+          return found.filter(x => x.id !== book.id && x.title.toLowerCase() !== title && (!x.language || !lang || x.language.startsWith(lang))).slice(0, 12);
+        })) : null);
     };
     sheet._related = null; sheet._editions = null; sheet._finder = null;
     sheet._paint = () => paint();
@@ -362,7 +368,7 @@ const App = (() => {
     };
     fill(view, h('header', { class: 'masthead' }, h('h1', {}, 'My Library')),
       h('div', { class: 'chips' }, filters.map(f => h('button', { class: f === current ? 'on' : '', onclick: () => { libFilter = f[0]; go('library'); } }, f[1])), h('button', { onclick: newShelf }, '+ New shelf')),
-      h('div', { class: 'two' }, h('input', { type: 'search', placeholder: 'Search your library', value: libFind, oninput: e => { libFind = e.target.value; draw(); } }),
+      h('div', { class: 'two' }, h('input', { type: 'search', placeholder: 'Search', value: libFind, oninput: e => { libFind = e.target.value; draw(); } }),
         h('select', { 'aria-label': 'Sort', onchange: e => { libSort = e.target.value; draw(); } }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['progress', 'Progress']].map(([val, l]) => h('option', { value: val, selected: val === libSort }, l)))),
       h('button', { class: 'wide', onclick: () => native() ? native().pickImport() : toast('Import needs the Android app') }, '+ Import EPUB, PDF or TXT'),
       current[0].startsWith('c:') ? h('button', { class: 'wide', onclick: dropShelf }, 'Delete this shelf') : null,

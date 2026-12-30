@@ -187,6 +187,9 @@ with sync_playwright() as p:
     box = page.locator(".book3d").bounding_box(); y = box["y"] + 120
     page.mouse.move(box["x"] + 30, y); page.mouse.down(); page.mouse.move(box["x"] + 150, y, steps=8); page.mouse.up(); page.screenshot(path="/tmp/turn.png")
     check("the book turns only when dragged", still and page.evaluate(pose) != a)
+    page.evaluate("Catalog.shelf().then(b => App.detail({ ...b[0], id: 'vq-chips', subjects: ['History', 'Poetry'] }))"); page.wait_for_selector("#sheet .chips.wrap button")
+    chips = page.evaluate("(() => { const s = getComputedStyle(document.querySelector('#sheet .chips.wrap')); return [s.position, s.filter, s.transform] })()")
+    check("category buttons are not blurred " + str(chips), chips[0] != "absolute" and chips[1:] == ["none", "none"])
     check("no page errors: " + "; ".join(errors), not errors)
     browser.close()
 print("FAILURES:", failed)
