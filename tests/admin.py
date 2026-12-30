@@ -13,7 +13,8 @@ def epub():
     return b.getvalue()
 BRIDGE = """
 (() => {
-let token = false, shelf = null, assets = []; window.__log = [];
+let token = false, shelf = null, releases = [], nextAsset = 1; window.__log = []; window.__pics = {};
+const every = () => releases.flatMap(r => r.assets); window.__releases = releases;
 const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : JSON.stringify(d)), 5);
 window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
@@ -25,12 +26,20 @@ window.Admin = {
       if (method === 'GET') return shelf ? send(id, 200, { sha: 's', content: shelf }) : send(id, 404, { message: 'Not Found' });
       shelf = b.content; window.__shelf = JSON.parse(atob(shelf)); return send(id, 200, {});
     }
-    if (path === '/releases/tags/shelf') return send(id, 200, { id: 7 });
-    if (path.includes('/assets?')) return send(id, 200, assets);
-    if (method === 'DELETE') { assets = []; return send(id, 204); }
+    if (path.startsWith('/releases?')) return send(id, 200, releases.map(r => ({ id: r.id, tag_name: r.tag_name })));
+    if (path === '/releases') { const r = { id: 7 + releases.length, tag_name: b.tag_name, assets: [] }; releases.push(r); return send(id, 201, r); }
+    if (path.includes('/assets?')) { const r = releases.find(x => path.startsWith(`/releases/${x.id}/`)); const page = +/[&]page=(\d+)/.exec(path)[1]; return send(id, 200, r.assets.slice((page - 1) * 100, page * 100)); }
+    if (path.startsWith('/contents/covers/')) {
+      const name = path.split('/').pop().split('?')[0];
+      if (method === 'PUT') { if (__pics[name]) return send(id, 422, { message: 'sha' }); __pics[name] = b.content; return send(id, 201, {}); }
+      if (!__pics[name]) return send(id, 404, {});
+      if (method === 'DELETE') delete __pics[name];
+      return send(id, 200, { sha: 'p' });
+    }
+    if (method === 'DELETE') { releases.forEach(r => { r.assets.splice(0, r.assets.length, ...r.assets.filter(a => !path.endsWith('/' + a.id))) }); return send(id, 204); }
     send(id, 500);
   },
-  upload(id, file, rel, name) { onProgress(id, 100); assets = [{ id: 1, name, size: 900, state: 'uploaded' }]; send(id, 201, assets[0]) }
+  upload(id, file, rel, name) { onProgress(id, 100); const r = releases.find(x => String(x.id) === rel); if (every().some(a => a.name === name)) return send(id, 422, { message: 'exists' }); const a = { id: nextAsset++, name, size: 900, state: 'uploaded' }; r.assets.push(a); send(id, 201, a) }
 };
 })();
 """ % SHA
@@ -71,9 +80,9 @@ with sync_playwright() as p:
     page.screenshot(path="/tmp/admin.png")
     page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Nothing waiting")
     check("book is published to the shelf", page.evaluate("__shelf.books[0].title") == "Night Poems")
-    check("the back photo is published", page.evaluate("__shelf.books[0].back.startsWith('data:image/') && !__shelf.books[0].spine"))
+    check("the back photo is published", page.evaluate("__shelf.books[0].back.includes('/main/covers/') && !__shelf.books[0].spine && Object.keys(__pics).length === 1"))
     page.click("button:has-text('Published')"); page.click(".card button:has-text('Unpublish')"); page.click("text=Tap again to remove"); page.wait_for_selector("text=No books yet")
-    check("unpublish removes the listing and the file", page.evaluate("__shelf.books.length === 0 && __log.includes('DELETE /releases/assets/1')"))
+    check("unpublish removes the listing and the file", page.evaluate("__shelf.books.length === 0 && __log.includes('DELETE /releases/assets/1') && Object.keys(__pics).length === 0"))
     page.evaluate("onPicked([{ id: '%s', name: 'The_Quiet-Art Jon Reed (site).pdf', ext: 'pdf', size: 900 }])" % ("c" * 64)); page.wait_for_selector("text=Details filled"); page.wait_for_timeout(300)
     if not page.locator(".card label:has-text('Title')").count(): page.click("text=Details >> nth=-1")
     got = page.evaluate("[...document.querySelectorAll('.card.draft input:not([type=checkbox]), .card.draft textarea, .card.draft select')].map(i => i.value)")
@@ -128,5 +137,11 @@ with sync_playwright() as p:
     got = page.evaluate("[drafts[0].cover, drafts[0].back, drafts[0].spine || ''].map(v => v.slice(0, 15))")
     check("front and back come from the PDF's own pages " + str(got), got[0] == got[1] == "data:image/jpeg" and got[2] == "" and page.evaluate("drafts[0].cover !== drafts[0].back"))
     page.locator(".slots").screenshot(path="/tmp/slots.png")
+    page.evaluate("SLOTS = 6; drafts = []; shelf = []; tab = 'add'; render()")
+    before = page.evaluate("__releases.length")
+    page.evaluate("""(async () => { await onPicked([1, 2, 3, 4, 5].map(i => ({ id: String(i).repeat(64), name: 'Room ' + i + '.txt', ext: 'txt', size: 900 }))); drafts.forEach(d => d.rights = 'own'); await publish([...drafts]) })()""")
+    page.wait_for_function if False else page.wait_for_selector("text=Nothing waiting")
+    info = page.evaluate("[__releases.map(r => r.tag_name + ':' + r.assets.length).join(), __shelf.books.map(b => b.url.split('/').at(-2)).join()]")
+    check("a full release starts the next one " + str(info), page.evaluate("__releases.length") > before and "shelf-2" in info[1])
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)

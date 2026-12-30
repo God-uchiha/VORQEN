@@ -2,7 +2,7 @@ name: Build APK
 on:
   push:
     branches: [main]
-    paths-ignore: [shelf.json] # publishing a book does not need a new APK
+    paths-ignore: [shelf.json, "covers/**"] # publishing a book does not need a new APK
   workflow_dispatch:
 jobs:
   apk:

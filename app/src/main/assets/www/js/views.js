@@ -353,6 +353,20 @@ const App = (() => {
     const saved = await Store.upsertBook(book);
     await Store.put('books', { ...saved, ...book, collections: saved.collections, ext: book.file.ext });
     toast('Download started');
+    // Keep the pictures on the phone too, so a downloaded book has its cover offline.
+    if (book.source === 'shelf') keepPictures(saved.id);
+  }
+  async function keepPictures(id) {
+    for (const key of ['cover', 'back', 'spine']) {
+      const url = (await Store.get('books', id))?.[key];
+      if (!url?.startsWith('https://raw.githubusercontent.com/')) continue;
+      try {
+        const blob = await (await fetch(url)).blob();
+        const data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+        const now = await Store.get('books', id);
+        await Store.put('books', { ...now, [key]: data });
+      } catch { /* the address still works when online */ }
+    }
   }
 
   // ---- library ----

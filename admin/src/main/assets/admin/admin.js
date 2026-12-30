@@ -1,6 +1,8 @@
 'use strict';
 const view = $('#view');
-const RELEASE_BASE = 'https://github.com/God-uchiha/VORQEN/releases/download/shelf/';
+const DOWNLOADS = 'https://github.com/God-uchiha/VORQEN/releases/download/';
+const COVERS = 'https://raw.githubusercontent.com/God-uchiha/VORQEN/main/covers/';
+let SLOTS = 1000; // GitHub's limit of files in one release
 const RIGHTS = [['', 'Choose why you may share it'], ['public-domain', 'Public domain'], ['cc', 'Creative Commons'], ['open-access', 'Open access'], ['own', 'I wrote it'], ['permission', 'Written permission or licence']];
 const CATEGORIES = { 'War & Strategy': /military|strateg|art of war|warfare/i, Fiction: /fiction|novel|stories/i, Mystery: /myster|detective|crime/i, 'Science fiction': /science fiction/i, Fantasy: /fantasy|fairy/i, Romance: /romance|love stor/i, History: /histor/i, Philosophy: /philosoph/i, Poetry: /poetry|poems/i, Biography: /biograph|memoir/i, Science: /^science|physics|biology|mathematic/i, Children: /juvenile|children/i, Business: /business|econom|management/i, 'Self development': /self-help|success|conduct of life/i };
 
@@ -35,25 +37,53 @@ async function readShelf() {
     return { sha: f.sha, books: JSON.parse(fromB64(content)).books || [] };
   } catch (e) { if (e.status === 404) return { books: [] }; throw e; }
 }
+// Pictures live in their own files, so the book list stays small however big the shelf gets.
+const stored = new Set();
+async function externalise(books) {
+  const out = [];
+  for (const b of books) {
+    const next = { ...b };
+    for (const key of ['cover', 'back', 'spine']) {
+      const data = /^data:image\/jpeg;base64,(.+)$/.exec(next[key] || '')?.[1];
+      if (!data) continue;
+      const print = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)))].slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join('');
+      // The name carries the picture's fingerprint, so a changed picture gets a new address.
+      const name = `${b.sha256}-${key}-${print}.jpg`;
+      if (!stored.has(name)) {
+        try { await api('PUT', '/contents/covers/' + name, { message: 'Shelf: picture for ' + b.title, branch: 'main', content: data }); }
+        catch (e) { if (e.status !== 422) throw e; } // already there
+        stored.add(name);
+      }
+      next[key] = COVERS + name;
+    }
+    out.push(next);
+  }
+  return out;
+}
+async function deletePictures(books) {
+  for (const url of books.flatMap(b => [b.cover, b.back, b.spine])) {
+    if (!url?.startsWith(COVERS)) continue;
+    const name = url.slice(COVERS.length);
+    try {
+      const file = await api('GET', `/contents/covers/${name}?ref=main`);
+      await api('DELETE', '/contents/covers/' + name, { message: 'Shelf: remove picture', branch: 'main', sha: file.sha });
+      stored.delete(name);
+    } catch (e) { if (e.status !== 404) throw e; }
+  }
+}
 // Read, change, write; retry if someone else wrote in between.
 async function changeShelf(message, change) {
   for (let i = 0; ; i++) {
     const { sha, books } = await readShelf();
-    const next = change(books);
+    const next = await externalise(change(books));
     try {
       await api('PUT', '/contents/shelf.json', { message, branch: 'main', sha, content: toB64(JSON.stringify({ version: 1, books: next })) });
       return next;
     } catch (e) { if (i >= 2 || (e.status !== 409 && e.status !== 422)) throw e; }
   }
 }
-async function release() {
-  try { return await api('GET', '/releases/tags/shelf'); }
-  catch (e) {
-    if (e.status !== 404) throw e;
-    return api('POST', '/releases', { tag_name: 'shelf', name: 'VORQEN Shelf', body: 'Book files published with VORQEN Admin.' });
-  }
-}
-
+// Files are spread over releases named shelf, shelf-2, shelf-3 … A new one starts when the last is full.
+const number = tag => +(/^shelf(?:-(\d+))?$/.exec(tag)?.[1] || (tag === 'shelf' ? 1 : 0));
 // GitHub lists a release's files 100 at a time.
 async function allAssets(rel) {
   const all = [];
@@ -63,6 +93,32 @@ async function allAssets(rel) {
     if (part.length < 100) break;
   }
   return all;
+}
+async function shelves() {
+  const list = [];
+  for (let page = 1; page <= 10; page++) {
+    const part = await api('GET', `/releases?per_page=100&page=${page}`);
+    list.push(...part.filter(r => number(r.tag_name)));
+    if (part.length < 100) break;
+  }
+  list.sort((a, b) => number(a.tag_name) - number(b.tag_name));
+  const files = new Map();
+  for (const r of list) {
+    const assets = await allAssets(r.id);
+    r.count = assets.length;
+    assets.forEach(a => files.set(a.name, { ...a, rel: r }));
+  }
+  return { list, files };
+}
+// The release with room for one book in all three formats.
+async function room(store) {
+  const last = store.list.at(-1);
+  if (last && last.count + 3 <= SLOTS) return last;
+  const n = last ? number(last.tag_name) + 1 : 1, tag = n === 1 ? 'shelf' : 'shelf-' + n;
+  const made = await api('POST', '/releases', { tag_name: tag, name: n === 1 ? 'VORQEN Shelf' : `VORQEN Shelf ${n}`, body: 'Book files published with VORQEN Admin.' });
+  const rel = { id: made.id, tag_name: tag, count: 0 };
+  store.list.push(rel);
+  return rel;
 }
 
 // ---- drafts, kept on the phone so closing the app loses nothing ----
@@ -171,24 +227,27 @@ window.onPicked = async files => {
 };
 
 const ready = d => d.title.trim() && d.rights;
-async function upload(d, rel, files, progress) {
-  const name = `${d.id}.${d.ext}`, old = files.get(name);
-  if (old?.size === d.size && old.state === 'uploaded') return name;
-  if (old) await api('DELETE', '/releases/assets/' + old.id);
-  try { await call(id => Admin.upload(id, d.id, String(rel), name), progress); }
+// Sends one file. An earlier complete copy is kept; anything else with that name is replaced.
+async function send(store, home, name, fileId, size, progress, keep = true) {
+  const old = store.files.get(name);
+  if (old && keep && old.size === size && old.state === 'uploaded') return { name, url: DOWNLOADS + old.rel.tag_name + '/' + name };
+  if (old) { await api('DELETE', '/releases/assets/' + old.id); old.rel.count--; store.files.delete(name); }
+  const put = () => call(id => Admin.upload(id, fileId, String(home.id), name), progress);
+  try { await put(); }
   catch (e) {
     if (e.status !== 422) throw e;
-    // An earlier attempt left a file behind: keep it only if it is complete.
-    const left = (await allAssets(rel)).find(a => a.name === name);
+    // An interrupted attempt left a file behind that was not listed yet.
+    const left = (await allAssets(home.id)).find(a => a.name === name);
     if (!left) throw e;
-    if (left.size !== d.size || left.state !== 'uploaded') { await api('DELETE', '/releases/assets/' + left.id); await call(id => Admin.upload(id, d.id, String(rel), name), progress); }
+    if (!keep || left.size !== size || left.state !== 'uploaded') { await api('DELETE', '/releases/assets/' + left.id); await put(); }
   }
-  return name;
+  home.count++;
+  return { name, url: DOWNLOADS + home.tag_name + '/' + name };
 }
 // A PDF also goes up as EPUB and TXT, so readers can choose.
 const hex = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const base64 = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
-async function editions(d, rel, files, progress) {
+async function editions(d, store, home, progress) {
   if (d.ext !== 'pdf' || d.size > 80e6) return [];
   let made;
   try { made = await Convert.make(d, new Uint8Array(await (await fetch('/files/' + d.id)).arrayBuffer()), p => progress(p * 100)); }
@@ -196,17 +255,15 @@ async function editions(d, rel, files, progress) {
   if (!made.length) d.warning = 'holds scanned pictures, not text';
   const out = [];
   for (const { ext, blob } of made) {
-    const sha = await hex(blob), name = `${d.id}.${ext}`;
+    const sha = await hex(blob);
     if (!Admin.put(sha, await base64(blob))) throw new Error('This phone is out of space');
-    const old = files.get(name);
-    if (old) await api('DELETE', '/releases/assets/' + old.id);
-    await call(id => Admin.upload(id, sha, String(rel), name), progress);
+    const { url } = await send(store, home, `${d.id}.${ext}`, sha, blob.size, progress, false);
     Admin.discard(sha);
-    out.push({ ext, size: blob.size, url: RELEASE_BASE + name, sha256: sha });
+    out.push({ ext, size: blob.size, url, sha256: sha });
   }
   return out;
 }
-const entryFor = (d, name, extra) => ({ id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url: RELEASE_BASE + name, files: extra.length ? extra : undefined, title: d.title.trim(), authors: split(d.author),
+const entryFor = (d, url, extra) => ({ id: 'vq-' + d.id.slice(0, 24), sha256: d.id, ext: d.ext, size: d.size, url, files: extra.length ? extra : undefined, title: d.title.trim(), authors: split(d.author),
   categories: split(d.category), language: d.language, year: +d.year || undefined, isbn: d.isbn, publisher: d.publisher, description: d.description, cover: d.cover, back: d.back || undefined, spine: d.spine || undefined, rights: d.rights, note: d.note, added: d.added || Date.now() });
 
 // Upload one by one; list them ten at a time, so a stop or a dropped connection keeps what is already done.
@@ -227,17 +284,18 @@ async function publish(list) {
     await writeDrafts();
   };
   try {
-    const rel = (await release()).id, files = new Map((await allAssets(rel)).map(a => [a.name, a]));
+    const store = await shelves();
     for (const [i, d] of todo.entries()) {
       if (stopping) break;
       const text = `Publishing ${i + 1} of ${todo.length}: ${d.title}`;
       note(text, Math.round(i * 100 / todo.length));
       try {
         const part = (from, share) => p => note(text, Math.round((i + from + p / 100 * share) * 100 / todo.length));
-        const name = await upload(d, rel, files, part(0, .5));
-        const extra = await editions(d, rel, files, part(.5, .5));
+        const home = await room(store);
+        const { url } = await send(store, home, `${d.id}.${d.ext}`, d.id, d.size, part(0, .5));
+        const extra = await editions(d, store, home, part(.5, .5));
         if (d.warning) warnings.push(`${d.title}: PDF only, it ${d.warning}.`);
-        batch.push({ d, entry: entryFor(d, name, extra) });
+        batch.push({ d, entry: entryFor(d, url, extra) });
       }
       catch (e) {
         d.error = e.message;
@@ -262,10 +320,11 @@ async function remove(books) {
   const ids = new Set(books.map(b => b.id));
   try {
     shelf = await changeShelf(`Shelf: remove ${books.length === 1 ? books[0].title : books.length + ' books'}`, l => l.filter(x => !ids.has(x.id)));
-    const rel = (await release()).id, files = await allAssets(rel);
+    const { files } = await shelves();
     for (const b of books) {
-      for (const asset of files.filter(a => a.name.startsWith(b.sha256 + '.'))) await api('DELETE', '/releases/assets/' + asset.id);
+      for (const [name, asset] of files) if (name.startsWith(b.sha256 + '.')) await api('DELETE', '/releases/assets/' + asset.id);
     }
+    await deletePictures(books);
     chosen.clear(); toast('Removed from the shelf');
   } catch (e) { toast(e.message); }
   render();

@@ -63,7 +63,7 @@ class Books {
         String h = u.getHost();
         if ("https".equals(u.getScheme()) && h != null) {
             String p = u.getPath() == null ? "" : u.getPath();
-            if (h.equals("github.com") && p.startsWith("/God-uchiha/VORQEN/releases/download/shelf/") && !p.contains("..")) return true;
+            if (h.equals("github.com") && p.matches("/God-uchiha/VORQEN/releases/download/shelf(-[0-9]+)?/[^/]+") && !p.contains("..")) return true;
             if (h.equals("release-assets.githubusercontent.com") || h.equals("objects.githubusercontent.com")) return true;
         }
         return "https".equals(u.getScheme()) && h != null && (h.equals("gutenberg.org") || h.endsWith(".gutenberg.org")
