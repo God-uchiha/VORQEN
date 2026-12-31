@@ -58,15 +58,13 @@ def route(r):
         return r.fulfill(headers=cors, json={"next": None, "results": [book(1, "Night Poems"), book(2, "Morning Songs"), {**book(3, "Locked"), "copyright": True}]})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
-    if path == "catalog/oapen.csv": return r.fulfill(body='url,title,authors,language,year,subjects,license,cover\n"https://library.oapen.org/bitstream/20.500.12657/7/1/water fire.pdf","Water and Fire","Vale, Mara","English","2021","Climate","https://creativecommons.org/licenses/by/4.0/","https://library.oapen.org/bitstream/20.500.12657/7/2/water fire.pdf.jpg"\n', content_type="text/csv")
-    if path == "catalog/openstax.csv": return r.fulfill(json={"books": [{"title": "College Physics", "low_resolution_pdf_url": "https://assets.openstax.org/x/physics.pdf", "cover_url": "https://assets.openstax.org/x/physics.svg", "book_subjects": [{"subject_name": "Science"}]}]})
     if path == "catalog/gutenberg.csv": return r.fulfill(body=CSV, content_type="text/csv")
     if path.startswith("files/" + "e" * 64): return r.fulfill(body=PDF)
     if path.startswith("files/"): return r.fulfill(body=epub())
     f = ROOT / ("admin/src/main/assets" if path.startswith("admin/") else "app/src/main/assets") / path
     r.fulfill(body=f.read_bytes(), content_type=mimetypes.guess_type(path)[0]) if f.is_file() else r.fulfill(status=404)
 PDF = b""
-CSV = "Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves\r\n" + "".join(f'{i},Text,2000-01-01,{t},en,"Vale, Mara, 1900-1950; Ink, Ann [Illustrator]","Poetry; Verse",PR,Category: Poetry\r\n' for i, t in [(1, "Night Poems"), (2, '"Morning ""Songs"",\r\nand more"'), (132, "The Art of War")] + [(500 + n, f"Verse book {n}") for n in range(30)]) + "9,Sound,2000-01-01,A recording,en,X,Poetry,PR,\r\n"
+CSV = "Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves\r\n" + "".join(f'{i},Text,2000-01-01,{t},en,"Vale, Mara, 1900-1950; Ink, Ann [Illustrator]","Poetry; Verse",PR,Category: Poetry\r\n' for i, t in [(1, "Night Poems"), (2, '"Morning ""Songs"",\r\nand more"'), (132, "The Art of War")] + [(500 + n, f"Verse book {n}") for n in range(30)]) + "".join(f'{i},Text,2000-01-01,{t},en,"Vale, Mara",{subj},{locc},{shelf}\r\n' for i, t, subj, locc, shelf in [(901, "College Physics", "Physics -- Textbooks", "QC", "Category: Science - Physics"), (902, "Verse Grammar", "English language -- Grammar", "PE", "Category: Language"), (903, "The Weekly Verse Magazine", "Periodicals", "AP", "Category: Journals"), (904, "Verse Water Analysis", "Water -- Analysis", "TD", "Category: Engineering"), (905, "Teacher Tales", "Teaching -- Fiction", "PS", "Category: Novels")]) + "9,Sound,2000-01-01,A recording,en,X,Poetry,PR,\r\n"
 failed = []
 def check(n, ok):
     print(("PASS " if ok else "FAIL ") + n); failed.extend([] if ok else [n])
@@ -180,16 +178,10 @@ with sync_playwright() as p:
     page.wait_for_selector("text=Already in the app, so it was not published")
     check("a book already in the app is not published again", page.evaluate("!window.__shelf"))
     page.evaluate("changeShelf('reset', () => [])"); page.evaluate("shelf = []; drafts = []; window.__shelf = null; tab = 'web'; web_.text = ''; render()")
-    page.select_option("select[aria-label='Library']", "oa"); page.wait_for_selector(".found")
-    page.click(".found"); page.click("text=Publish to app (1)"); page.wait_for_function("1") ; page.wait_for_timeout(1500)
-    check("a recent open access book is published by its link", page.evaluate("__shelf.books[0].title === 'Water and Fire' && __shelf.books[0].url.endsWith('water%20fire.pdf') && __shelf.books[0].ext === 'pdf' && __shelf.books[0].rights === 'cc'"))
-    page.evaluate("changeShelf('old', list => list.map(b => ({ ...b, cover: '' }))).then(n => { shelf = n })"); page.wait_for_timeout(500); page.evaluate("render()")
-    page.click("text=Add missing covers (1 books)"); page.wait_for_timeout(1500)
-    check("covers are added to books already published", page.evaluate("__shelf.books[0].cover.endsWith('water%20fire.pdf.jpg')"))
-    page.evaluate("changeShelf('reset', () => []).then(n => { shelf = n })"); page.evaluate("shelf = []; drafts = []; window.__shelf = null; tab = 'web'; web_.text = ''; web_.size = 10; render()")
-    page.select_option("select[aria-label='Library']", "stax"); page.wait_for_selector(".found")
-    page.click(".found"); page.click("text=Publish to app (1)"); page.wait_for_timeout(1500)
-    check("an OpenStax textbook is published by its link", page.evaluate("__shelf.books[0].title === 'College Physics' && __shelf.books[0].ext === 'pdf' && __shelf.books[0].url.startsWith('https://assets.openstax.org/')"))
+    page.evaluate("shelf = []; drafts = []; window.__shelf = null; tab = 'web'; web_.size = 10; render()")
+    listed = page.evaluate("loadCatalog().then(l => l.map(r => r.id))")
+    check("textbooks, grammar, magazines and technical books are left out", not set(listed) & {"901", "902", "903", "904"} and "905" in listed and "132" in listed)
+    check("only two libraries are offered", page.locator("select[aria-label='Library'] option").count() == 2)
     page.select_option("select[aria-label='Library']", "gut"); page.wait_for_selector(".found")
     page.evaluate("seen.clear(); web_.text = ''; findBooks()"); page.wait_for_selector(".found")
     one = page.locator(".found b").all_inner_texts(); page.click("text=Shuffle"); two = page.locator(".found b").all_inner_texts()
