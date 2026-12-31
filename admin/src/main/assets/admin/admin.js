@@ -139,7 +139,7 @@ const save = () => { clearTimeout(saving); saving = setTimeout(writeDrafts, 300)
 async function restore() {
   const list = await kept('readonly', o => o.get('drafts')).catch(() => null);
   custom = await kept('readonly', o => o.get('categories')).catch(() => null) || [];
-  drafts = (list || []).filter(d => !Admin.has || Admin.has(d.id));
+  drafts = (list || []).filter(d => d.link || !Admin.has || Admin.has(d.id));
 }
 const split = text => String(text || '').split(',').map(x => x.trim()).filter(Boolean);
 const known = () => [...new Set([...Object.keys(CATEGORIES), ...custom, ...shelf.flatMap(b => b.categories)])];
@@ -311,13 +311,15 @@ async function publish(list) {
     await writeDrafts();
   };
   try {
-    const store = await shelves();
+    let store = null;
     for (const [i, d] of todo.entries()) {
       if (stopping) break;
       const text = `Publishing ${i + 1} of ${todo.length}: ${d.title}`;
       note(text, Math.round(i * 100 / todo.length));
       try {
         const part = (from, share) => p => note(text, Math.round((i + from + p / 100 * share) * 100 / todo.length));
+        if (d.link) { batch.push({ d, entry: entryFor(d, d.url, []) }); continue; }
+        store ||= await shelves();
         const home = await room(store);
         const { url } = await send(store, home, `${d.id}.${d.ext}`, d.id, d.size, part(0, .5));
         const extra = await editions(d, store, home, part(.5, .5));
@@ -328,7 +330,7 @@ async function publish(list) {
         d.error = e.message;
         if ([0, 401, 403].includes(e.status)) throw e; // the rest would fail the same way
       }
-      if (batch.length >= 10) await commit();
+      if (batch.filter(x => !x.d.link).length >= 10) await commit();
     }
     await commit();
   } catch (e) {
@@ -403,7 +405,7 @@ function draftCard(d) {
   const picks = (d.options || []).map(o => h('button', { class: 'wide', onclick: async ev => { ev.target.disabled = true; await lookUp(d, o); save(); render(); } },
     [o.title, o.author_name?.[0], o.first_publish_year].filter(Boolean).join(' · ')));
   const more = open.has(d.id);
-  return h('div', { class: 'card draft' }, h('div', { class: 'top' }, tick(d.id, render), head(d, [d.author, d.category, d.ext.toUpperCase(), fmtBytes(d.size)].filter(Boolean).join(' · '))),
+  return h('div', { class: 'card draft' }, h('div', { class: 'top' }, tick(d.id, render), head(d, [d.author, d.category, d.ext.toUpperCase(), d.link ? 'Gutenberg link' : fmtBytes(d.size)].filter(Boolean).join(' · '))),
     d.error || d.info ? h('p', { class: d.error ? 'bad' : 'muted' }, d.error || d.info) : null,
     picks.length ? picks : null,
     d.twin ? h('button', { class: 'wide', onclick: () => { d.anyway = true; publish([d]); } }, 'It is a different edition: publish anyway') : null,

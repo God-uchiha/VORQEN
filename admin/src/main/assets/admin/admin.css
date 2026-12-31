@@ -31,3 +31,4 @@ input.tick{width:26px;min-width:26px;height:26px;min-height:26px;margin:0;accent
 .row{flex-wrap:wrap}
 .found{display:flex;align-items:center;gap:10px}.found .head{flex:1;min-width:0}.found.there{opacity:.55}
 .row.tabs{flex-wrap:nowrap;gap:4px}.row.tabs button{flex:1;padding-left:2px;padding-right:2px;font-size:.82rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}

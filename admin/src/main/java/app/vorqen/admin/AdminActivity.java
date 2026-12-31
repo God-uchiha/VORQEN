@@ -68,6 +68,7 @@ public class AdminActivity extends Activity {
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
+            if (path.equals("catalog/gutenberg.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), "gutenberg.csv")));
             if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));
             String mime = path.endsWith(".bcmap") ? "application/octet-stream" : path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
             return new WebResourceResponse(mime, "utf-8", getAssets().open(path));
@@ -184,6 +185,45 @@ public class AdminActivity extends Activity {
                     answer(id, c);
                 } catch (Exception e) {
                     reply(id, 0, String.valueOf(e.getMessage()));
+                }
+            }).start();
+        }
+
+        /** Keeps Project Gutenberg's own list of its books on the phone, renewed weekly. No key is sent. */
+        @JavascriptInterface public void catalog(int id) {
+            new Thread(() -> {
+                File kept = new File(getFilesDir(), "gutenberg.csv"), part = new File(getFilesDir(), "gutenberg.part");
+                try {
+                    if (kept.isFile() && System.currentTimeMillis() - kept.lastModified() < 7L * 86400000) { reply(id, 200, ""); return; }
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz").openConnection();
+                    c.setConnectTimeout(30000);
+                    c.setReadTimeout(120000);
+                    c.setRequestProperty("User-Agent", "VORQEN-Admin");
+                    c.setRequestProperty("Accept-Encoding", "identity");
+                    if (c.getResponseCode() != 200) throw new IOException("Gutenberg answered with error " + c.getResponseCode());
+                    long total = c.getContentLengthLong(), read = 0;
+                    int shown = -1;
+                    File packed = new File(getFilesDir(), "gutenberg.gz");
+                    try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(packed)) {
+                        byte[] buf = new byte[65536];
+                        for (int n; (n = in.read(buf)) > 0; ) {
+                            o.write(buf, 0, n);
+                            read += n;
+                            int pct = total > 0 ? (int) Math.min(100, read * 100 / total) : 0;
+                            if (pct != shown) js("onProgress(" + id + "," + (shown = pct) + ")");
+                        }
+                    }
+                    try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(packed)); OutputStream o = new FileOutputStream(part)) {
+                        byte[] buf = new byte[65536];
+                        for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+                    }
+                    packed.delete();
+                    if (!part.renameTo(kept)) throw new IOException("Could not save the book list");
+                    reply(id, 200, "");
+                } catch (Exception e) {
+                    part.delete();
+                    // An older copy is better than none.
+                    if (kept.isFile()) reply(id, 200, ""); else reply(id, 0, "Could not get the book list: " + e.getMessage());
                 }
             }).start();
         }

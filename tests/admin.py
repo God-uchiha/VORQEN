@@ -19,6 +19,7 @@ const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : 
 window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   fetch(id, url, ext) { (window.__fetched ||= []).push(url); setTimeout(() => onApi(id, 200, JSON.stringify({ id: 'f'.repeat(63) + __fetched.length, name: 'book', ext, size: 900 })), 5) },
+  catalog(id) { onProgress(id, 50); setTimeout(() => onApi(id, 200, ''), 20) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
     __log.push(method + ' ' + path); const b = body && JSON.parse(body);
@@ -57,11 +58,13 @@ def route(r):
         return r.fulfill(headers=cors, json={"next": None, "results": [book(1, "Night Poems"), book(2, "Morning Songs"), {**book(3, "Locked"), "copyright": True}]})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
+    if path == "catalog/gutenberg.csv": return r.fulfill(body=CSV, content_type="text/csv")
     if path.startswith("files/" + "e" * 64): return r.fulfill(body=PDF)
     if path.startswith("files/"): return r.fulfill(body=epub())
     f = ROOT / ("admin/src/main/assets" if path.startswith("admin/") else "app/src/main/assets") / path
     r.fulfill(body=f.read_bytes(), content_type=mimetypes.guess_type(path)[0]) if f.is_file() else r.fulfill(status=404)
 PDF = b""
+CSV = "Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves\r\n" + "".join(f'{i},Text,2000-01-01,{t},en,"Vale, Mara, 1900-1950; Ink, Ann [Illustrator]","Poetry; Verse",PR,Category: Poetry\r\n' for i, t in [(1, "Night Poems"), (2, '"Morning ""Songs"",\r\nand more"'), (132, "The Art of War")] + [(500 + n, f"Verse book {n}") for n in range(30)]) + "9,Sound,2000-01-01,A recording,en,X,Poetry,PR,\r\n"
 failed = []
 def check(n, ok):
     print(("PASS " if ok else "FAIL ") + n); failed.extend([] if ok else [n])
@@ -150,15 +153,26 @@ with sync_playwright() as p:
     page.evaluate("SLOTS = 1000; drafts = []; tab = 'web'; shelf = [{ id: 'vq-1', sha256: 'a'.repeat(64), title: 'The Night Poems: a collection', authors: ['Mara Vale'], language: 'eng', categories: ['Poetry'], ext: 'epub' }]; window.__shelf = null; render()")
     page.fill("input[type=search]", "https://evil.example/books"); page.click("text=Find books")
     check("other websites are refused", page.is_visible("text=I can only take books from"))
-    page.fill("input[type=search]", "https://www.gutenberg.org/ebooks/search/?query=poems"); page.click("text=Find books"); page.wait_for_selector(".found")
-    check("a link lists free books and marks ones already in the app", page.locator(".found").count() == 2 and page.locator(".found.there").count() == 1)
+    page.fill("input[type=search]", "https://www.gutenberg.org/"); page.click("text=Find books"); page.wait_for_selector(".found")
+    titles = page.locator(".found b").all_inner_texts()
+    check("a link shows 20 books not yet in the app " + str(titles[:2]), len(titles) == 20 and "Night Poems" not in titles and "The Art of War" in titles[:2])
     page.screenshot(path="/tmp/web.png")
-    page.click("text=Select all 1"); page.click("text=Publish selected (1)"); page.wait_for_selector("text=Published >> nth=0"); page.wait_for_timeout(3000)
-    page.wait_for_timeout(500)
-    check("a selected book is published by its link, without transfers", page.evaluate("!window.__fetched && __shelf.books[0].title === 'Morning Songs' && __shelf.books[0].url.startsWith('https://www.gutenberg.org/') && __shelf.books[0].rights === 'public-domain'"))
-    page.evaluate("shelf = []; window.__shelf = null"); page.evaluate("changeShelf('reset', () => [])"); page.wait_for_timeout(300); page.evaluate("render()")
-    page.click("button:has-text('Import all')"); page.wait_for_timeout(1500)
-    check("import all lists every free book found", page.evaluate("__shelf.books.length === 2"))
+    page.select_option("select[aria-label='Show at a time']", "10")
+    check("the number shown can be chosen", page.locator(".found").count() == 10)
+    page.click("text=Show other books")
+    check("other books can be asked for", "The Art of War" not in page.locator(".found b").all_inner_texts())
+    page.fill("input[type=search]", "art of war"); page.click("text=Find books"); page.wait_for_selector(".found")
+    page.evaluate("changeShelf('reset', () => [])"); page.wait_for_timeout(400)
+    page.click(".found"); page.click("text=Publish to app (1)"); page.wait_for_function if False else page.wait_for_timeout(1500)
+    check("a ticked book is published by its link", page.evaluate("!window.__fetched && __shelf.books[0].title === 'The Art of War' && __shelf.books[0].url === 'https://www.gutenberg.org/ebooks/132.epub3.images' && __shelf.books[0].authors.join() === 'Mara Vale'"))
+    check("it is not offered again", page.locator(".found").count() == 0 and page.is_visible("text=you already added are hidden"))
+    page.fill("input[type=search]", "morning"); page.click("text=Find books"); page.wait_for_selector(".found")
+    page.click(".found"); page.click("text=Put in Waiting (1)"); page.wait_for_selector(".card.draft")
+    page.evaluate("writeDrafts()"); page.wait_for_timeout(300); page.evaluate("drafts = []; restore().then(render)"); page.wait_for_selector(".card.draft")
+    check("a linked book waits and survives a restart", page.locator(".card.draft b").first.inner_text().startswith('Morning "Songs"'))
+    before = page.evaluate("__log.filter(x => x.includes('/releases')).length")
+    page.click("text=Publish all ready (1)"); page.wait_for_selector("text=Nothing waiting")
+    check("publishing it uploads nothing", page.evaluate("__shelf.books[0].url.startsWith('https://www.gutenberg.org/') && __log.filter(x => x.includes('/releases')).length") == before)
     page.evaluate("drafts = []; tab = 'add'; onPicked([{ id: '%s', name: 'night.txt', ext: 'txt', size: 900 }])" % ("9" * 64)); page.wait_for_selector(".card.draft")
     page.evaluate("Object.assign(drafts[0], { title: 'Night Poems', author: 'Mara Vale', language: 'en', rights: 'own' }); shelf = [{ id: 'vq-1', sha256: 'a'.repeat(64), title: 'Night Poems', authors: ['Mara Vale'], categories: [], ext: 'epub' }]; window.__shelf = null; publish([...drafts])")
     page.wait_for_selector("text=Already in the app, so it was not published")
