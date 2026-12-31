@@ -57,6 +57,7 @@ public class AdminActivity extends Activity {
         setContentView(root);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         web.addJavascriptInterface(new Bridge(), "Admin");
@@ -74,7 +75,7 @@ public class AdminActivity extends Activity {
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
-            if (path.matches("catalog/(gutenberg|oapen)\\.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), path.substring(8))));
+            if (path.matches("catalog/(gutenberg|oapen|openstax)\\.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), path.substring(8))));
             if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));
             String mime = path.endsWith(".bcmap") ? "application/octet-stream" : path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
             return new WebResourceResponse(mime, "utf-8", getAssets().open(path));
@@ -199,11 +200,12 @@ public class AdminActivity extends Activity {
         @JavascriptInterface public void catalog(int id, String which) {
             new Thread(() -> {
                 boolean oapen = "oapen".equals(which);
-                String name = oapen ? "oapen" : "gutenberg";
+                boolean stax = "openstax".equals(which);
+                String name = oapen ? "oapen" : stax ? "openstax" : "gutenberg";
                 File kept = new File(getFilesDir(), name + ".csv"), part = new File(getFilesDir(), name + ".part");
                 try {
                     if (kept.isFile() && System.currentTimeMillis() - kept.lastModified() < 7L * 86400000 && (!oapen || current(kept))) { reply(id, 200, ""); return; }
-                    HttpURLConnection c = (HttpURLConnection) new URL(oapen ? "https://library.oapen.org/download-export?format=csv"
+                    HttpURLConnection c = (HttpURLConnection) new URL(stax ? "https://openstax.org/apps/cms/api/books/?format=json" : oapen ? "https://library.oapen.org/download-export?format=csv"
                             : "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz").openConnection();
                     c.setConnectTimeout(30000);
                     c.setReadTimeout(300000); // OAPEN builds its list on request
@@ -228,7 +230,7 @@ public class AdminActivity extends Activity {
                              Writer o = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(part), java.nio.charset.StandardCharsets.UTF_8))) {
                             if (OapenList.reduce(in, o) == 0) throw new IOException("No free books found in the list");
                         }
-                    } else try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(packed)); OutputStream o = new FileOutputStream(part)) {
+                    } else try (InputStream in = stax ? new FileInputStream(packed) : new java.util.zip.GZIPInputStream(new FileInputStream(packed)); OutputStream o = new FileOutputStream(part)) {
                         byte[] buf = new byte[65536];
                         for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
                     }

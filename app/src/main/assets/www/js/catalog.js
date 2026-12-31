@@ -173,8 +173,8 @@ const Catalog = (() => {
   // Book files sit in the releases shelf, shelf-2 …; pictures in the covers folder.
   const SHELF_FILES = /^https:\/\/github\.com\/God-uchiha\/VORQEN\/releases\/download\/shelf(-\d+)?\/[a-f0-9]{64}\.(epub|pdf|txt)$/;
   // A listed Project Gutenberg book is fetched from Gutenberg itself.
-  const LINKED = /^https:\/\/(www\.gutenberg\.org\/(ebooks|cache\/epub)\/[\w./-]+|library\.oapen\.org\/bitstream\/[\w./%()+,;=@&'!$~-]+)$/i;
-  const picture = v => LINKED.test(v) && /\.jpg$/.test(v) ? v : /^data:image\/|^https:\/\/raw\.githubusercontent\.com\/God-uchiha\/VORQEN\/main\/covers\/[a-f0-9]{64}-(cover|back|spine)-[a-f0-9]+\.jpg$|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(v) ? v : null;
+  const LINKED = /^https:\/\/(www\.gutenberg\.org\/(ebooks|cache\/epub)\/[\w./-]+|assets\.openstax\.org\/[\w./%()-]+|library\.oapen\.org\/bitstream\/[\w./%()+,;=@&'!$~-]+)$/i;
+  const picture = v => LINKED.test(v) && /\.(jpg|png|svg)$/i.test(v) ? v : /^data:image\/|^https:\/\/raw\.githubusercontent\.com\/God-uchiha\/VORQEN\/main\/covers\/[a-f0-9]{64}-(cover|back|spine)-[a-f0-9]+\.jpg$|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(v) ? v : null;
   // GitHub's API shows a new book at once; the plain file address lags by some minutes but has no hourly limit.
   const SHELF_NOW = 'https://api.github.com/repos/God-uchiha/VORQEN/contents/shelf.json?ref=main';
   async function shelfData() {

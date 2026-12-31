@@ -3,6 +3,15 @@
 // Project Gutenberg (marked not in copyright) and old, freely readable books on the Internet Archive.
 const PD_UNTIL = new Date().getFullYear() - 96; // published this long ago: public domain in the US
 const address = u => u ? encodeURI(decodeURI(u)) : '';
+// What has already been shown, so a shuffle brings books not met before.
+let seen = new Set();
+try { seen = new Set(JSON.parse(localStorage.getItem('vq-seen') || '[]')); } catch { /* starts empty */ }
+let seenTimer = 0;
+function remember(keys) {
+  keys.forEach(k => seen.add(k));
+  clearTimeout(seenTimer);
+  seenTimer = setTimeout(() => { try { localStorage.setItem('vq-seen', JSON.stringify([...seen].slice(-20000))); } catch { /* full */ } }, 300);
+}
 const web_ = { text: '', site: '', list: [], next: null, note: '', loading: false, picked: new Map(), size: 20, start: 0, lang: 'en', source: 'gut' };
 // Well known books are offered before the rest of the catalog.
 const FAMOUS = new Set('132 1342 84 2701 1661 11 98 174 345 1232 2554 64317 5200 1400 768 1260 2600 28054 996 1184 135 2680 1998 4363 1497 205 76 74 120 43 35 36 164 46 1727 6130 514 45 113 236 4507 844 1952 219'.split(' '));
@@ -22,13 +31,14 @@ function readLink(text) {
     // Any other Gutenberg page opens the whole library.
     return { site: 'gut', words: words(u.searchParams.get('query')) };
   }
+  if (host === 'openstax.org') return { site: 'stax', words: '' };
   if (/(^|\.)(oapen|doabooks)\.org$/.test(host)) return { site: 'oa', words: words(u.searchParams.get('query')) };
   if (host === 'archive.org') {
     if (parts[0] === 'details' && parts[1]) return { site: 'ia', item: parts[1] };
     const q = words(u.searchParams.get('query'));
-    return q ? { site: 'ia', query: q } : { error: 'From the Internet Archive, paste a book, collection or search page.' };
+    return { site: 'ia', query: q };
   }
-  return { error: 'I can only take books from gutenberg.org, oapen.org and archive.org, where it can be checked that they are free to share. For other books, use Add books with a file you may publish.' };
+  return { error: 'I can only take books from gutenberg.org, oapen.org, openstax.org and archive.org, where it can be checked that they are free to share. For other books, use Add books with a file you may publish.' };
 }
 
 async function webJSON(url) {
@@ -59,11 +69,20 @@ function csvRows(text) {
 }
 const list_ = s => String(s || '').split(';').map(x => x.trim()).filter(Boolean);
 // "Austen, Jane, 1775-1817; Smith, A. [Illustrator]" keeps the writers only.
-const writers = s => list_(s).filter(x => !x.includes('[')).map(x => flipName(x.replace(/,\s*\d{0,4}\??\s*(BCE)?\s*-\s*\d{0,4}\??\s*(BCE)?$/, '').replace(/\s*\([^)]*\)/, '')));
+const writers = s => list_(s).filter(x => !x.includes('[')).map(x => flipName(x.replace(/,\s*(active|approximately|circa)\b.*$/i, '').replace(/,\s*\d+\??\s*(B\.?C\.?E?\.?)?\s*-.*$/i, '').replace(/,\s*\d{0,4}\??\s*(BCE)?\s*-\s*\d{0,4}\??\s*(BCE)?$/, '').replace(/\s*\([^)]*\)/, '')));
 
 const catalogs = {};
 async function loadCatalog(site) {
   if (catalogs[site]) return catalogs[site];
+  if (site === 'stax') {
+    await call(id => Admin.catalog(id, 'openstax'));
+    const data = JSON.parse(await (await fetch('/catalog/openstax.csv')).text());
+    const books = [].concat(data.books || []).map(b => ({ stax: true, title: b.title || '', language: /[ąćęłńśźż]/i.test(b.title) ? 'pl' : 'en', authors: 'OpenStax',
+      url: b.low_resolution_pdf_url || b.high_resolution_pdf_url || '', cover: b.cover_url || '', shelves: '',
+      subjects: [].concat(b.book_subjects || b.subjects || []).map(s => s.subject_name || s).join(';') })).filter(b => b.title && b.url);
+    if (!books.length) throw new Error('OpenStax’s list could not be read.');
+    return catalogs.stax = books;
+  }
   const name = site === 'oa' ? 'oapen' : 'gutenberg';
   await call(id => Admin.catalog(id, name), p => { const e = $('#web-load'); if (e) e.textContent = `Getting the book list: ${p}${site === 'oa' ? ' MB' : '%'}`; });
   const rows = csvRows(await (await fetch(`/catalog/${name}.csv`)).text());
@@ -74,6 +93,8 @@ async function loadCatalog(site) {
   return catalogs.gut = books.map(r => ({ id: r[at['Text#']], title: r[at.Title], language: r[at.Language], authors: r[at.Authors], subjects: r[at.Subjects], shelves: r[at.Bookshelves] }));
 }
 function fromRow(r) {
+  if (r.stax) return { key: 'os-' + plainWords(r.title).replace(/ /g, '-'), title: r.title, authors: ['OpenStax'], language: r.language, cover: address(r.cover), subjects: [...list_(r.subjects), 'Textbook'],
+    description: '', url: address(r.url), ext: 'pdf', rights: 'cc', note: 'OpenStax' };
   if (r.url) {
     // Open access books from university publishers, any year.
     const tail = r.url.split('/bitstream/')[1] || r.url;
@@ -86,6 +107,15 @@ function fromRow(r) {
     cover: `https://www.gutenberg.org/cache/epub/${r.id}/pg${r.id}.cover.medium.jpg`, subjects, description: '',
     url: `https://www.gutenberg.org/ebooks/${r.id}.epub3.images`, ext: 'epub', rights: 'open-access', note: 'Project Gutenberg #' + r.id };
 }
+const unseenFirst = list => [...list.filter(x => !seen.has(x.key)), ...list.filter(x => seen.has(x.key))];
+const rowKey = r => fromRow(r).key;
+// Mixed afresh, never-shown books ahead, famous ones leading.
+function smartOrder(rows) {
+  const fresh = [], old = [];
+  for (const r of rows) (seen.has(r.url ? rowKey(r) : 'gut-' + r.id) ? old : fresh).push(r);
+  const mix = list => [...shuffle(list.filter(r => FAMOUS.has(r.id))), ...shuffle(list.filter(r => !FAMOUS.has(r.id)))];
+  return [...mix(fresh), ...mix(old)];
+}
 const shuffle = list => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
 function matching(link) {
   const catalog = catalogs[link.site];
@@ -93,7 +123,7 @@ function matching(link) {
   const inLanguage = catalog.filter(r => !web_.lang || r.language.split(';').some(l => lang2(l.trim()) === web_.lang));
   const words = plainWords(link.words).split(' ').filter(Boolean);
   // No words: a fresh mix every time, famous books first.
-  if (!words.length) return [...shuffle(inLanguage.filter(r => FAMOUS.has(r.id))), ...shuffle(inLanguage.filter(r => !FAMOUS.has(r.id)))];
+  if (!words.length) return smartOrder(inLanguage);
   const found = inLanguage.filter(r => { const all = `${r.title} ${r.authors} ${r.subjects} ${r.shelves}`.toLowerCase(); return words.every(w => all.includes(w)); });
   const phrase = words.join(' '), rank = r => (plainWords(r.title).includes(phrase) ? 0 : 2) + (FAMOUS.has(r.id) ? 0 : 1);
   return found.map(r => [rank(r), r]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
@@ -104,12 +134,13 @@ function page() {
   [...shelf, ...drafts].forEach(x => { const k = titleKey(x.title); taken.set(k, [...taken.get(k) || [], x]); });
   const added = b => (taken.get(titleKey(b.title)) || []).some(x => x.sha256 === b.key || x.id === b.key || sameBook(asBook(x), b));
   const out = [];
-  let hidden = 0, i = web_.start;
+  let i = web_.start;
   for (; i < web_.list.length && out.length < web_.size; i++) {
     const b = web_.site !== 'ia' ? fromRow(web_.list[i]) : web_.list[i];
-    added(b) ? hidden++ : out.push(b);
+    // Another edition of a book already on this page is a repeat too.
+    if (!added(b) && !out.some(x => sameBook(x, b))) out.push(b);
   }
-  return { out, hidden, end: i };
+  return { out, end: i };
 }
 const fromIA = d => ({ key: 'ia-' + d.identifier, ia: d.identifier, title: String([].concat(d.title || d.identifier)[0]), authors: [].concat(d.creator || []).map(flipName),
   language: String([].concat(d.language || '')[0]), year: String(d.date || '').slice(0, 4), cover: 'https://archive.org/services/img/' + encodeURIComponent(d.identifier), subjects: [].concat(d.subject || []) });
@@ -122,7 +153,11 @@ async function iaPage(link, page) {
     const d = await webJSON('https://archive.org/advancedsearch.php?' + p);
     return { list: d.response.docs.map(fromIA), more: page * 30 < d.response.numFound };
   };
-  if (link.query) return search(`(${link.query})`);
+  if (!link.item) {
+    const terms = link.query || link.words || '';
+    const langs = { en: 'eng OR English', hi: 'hin OR Hindi', fr: 'fre OR French', de: 'ger OR German', es: 'spa OR Spanish' }[web_.lang];
+    return search([terms ? `(${terms.replace(/[^\p{L}\p{N} ]+/gu, ' ')})` : 'mediatype:texts', langs ? `language:(${langs})` : ''].filter(Boolean).join(' AND '));
+  }
   const id = link.item.replace(/[^\w.-]/g, '');
   // A details page is one book or a whole collection.
   const one = await search('identifier:' + id);
@@ -156,19 +191,29 @@ async function findBooks(more) {
       await loadCatalog(link.site);
       web_.list = matching(link);
     } else {
-      const from = more ? web_.next : 1;
-      const d = await iaPage(link, from);
-      const have = new Set(web_.list.map(x => x.key));
-      web_.list.push(...d.list.filter(x => !have.has(x.key))); web_.next = d.more ? from + 1 : null;
+      let from = more ? web_.next : 1;
+      // Look a few pages further while everything found has been shown before.
+      for (let tries = 0; from && tries < 4; tries++) {
+        const d = await iaPage(link, from);
+        const have = new Set(web_.list.map(x => x.key));
+        const got = d.list.filter(x => !have.has(x.key));
+        web_.list.push(...(more ? got : unseenFirst(got))); web_.next = from = d.more ? from + 1 : null;
+        if (got.filter(x => !seen.has(x.key)).length >= web_.size) break;
+      }
+      if (!more) web_.list = unseenFirst(web_.list);
     }
     if (!web_.list.length) web_.note = link.site === 'ia' ? `No free books from ${PD_UNTIL} or earlier found there.` : 'No book matches. Try other words or another language.';
   } catch (e) { web_.note = (e.name === 'TimeoutError' ? 'The library took too long to answer.' : e.message || 'No connection') + ' Try again.'; }
   web_.loading = false; render();
 }
-async function otherBooks() {
-  const { end } = page();
-  if (web_.site === 'ia' && end >= web_.list.length && web_.next) await findBooks(true);
-  web_.start = end >= web_.list.length ? 0 : end;
+async function shuffleBooks() {
+  if (web_.site === 'ia') {
+    const { end } = page();
+    if (end >= web_.list.length && web_.next) await findBooks(true);
+    web_.start = end >= web_.list.length ? 0 : end;
+  } else {
+    web_.list = smartOrder(web_.list); web_.start = 0;
+  }
   render();
 }
 
@@ -250,7 +295,8 @@ async function takeBooks(now) {
 
 function webScreen() {
   const box = h('input', { type: 'search', placeholder: 'Paste a link, or type a book or topic', value: web_.text, oninput: e => { web_.text = e.target.value; } });
-  const { out, hidden } = page();
+  const { out } = page();
+  remember(out.map(b => b.key));
   const publish_ = h('button', { class: 'primary wide', onclick: () => takeBooks(true) }), wait_ = h('button', { class: 'wide', onclick: () => takeBooks(false) });
   const count = () => {
     const n = web_.picked.size;
@@ -262,17 +308,16 @@ function webScreen() {
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
   return [bare().length ? h('button', { class: 'primary wide', disabled: !!busy, onclick: addCovers }, `Add missing covers (${bare().length} books)`) : null,
     h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
-      choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['oa', 'OAPEN (newer free books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
+      choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['oa', 'OAPEN (newer academic)'], ['stax', 'OpenStax (textbooks)'], ['ia', 'Internet Archive (old books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
       h('div', { class: 'two' }, choose('Show at a time', web_.size, [[10, '10 books'], [20, '20 books'], [50, '50 books'], [100, '100 books']], v => { web_.size = +v; render(); }),
         choose('Language', web_.lang, [['en', 'English'], ['hi', 'Hindi'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['', 'Any']], v => { web_.lang = v; if (web_.list.length) findBooks(); })),
       h('button', { class: 'primary wide', disabled: web_.loading }, web_.loading ? 'Looking…' : 'Find books')),
     web_.loading ? h('p', { class: 'muted', id: 'web-load' }, web_.site !== 'ia' && !catalogs[web_.site] ? 'Getting the book list (first time only takes longest)…' : 'Looking…') : null,
-    !web_.list.length ? h('p', { class: 'muted' }, 'Gutenberg and OAPEN show their free books from any year. Pick one and tap Find books.') : null,
+    !web_.list.length ? h('p', { class: 'muted' }, 'Pick a library and tap Find books. Books you have added never come back.') : null,
     web_.note ? h('p', { class: 'bad' }, web_.note) : null,
-    hidden ? h('p', { class: 'muted' }, `${hidden} you already added are hidden.`) : null,
     web_.list.length && !web_.loading ? [h('div', { class: 'two' },
       h('button', { disabled: !out.length, onclick: () => { out.forEach(b => all ? web_.picked.delete(b.key) : web_.picked.set(b.key, b)); render(); } }, all ? 'Untick these' : `Tick these ${out.length}`),
-      h('button', { onclick: otherBooks }, 'Show other books')), publish_, wait_] : null,
+      h('button', { onclick: shuffleBooks }, '🔀 Shuffle')), publish_, wait_] : null,
     out.map(b => h('label', { class: 'card found' },
       h('input', { type: 'checkbox', class: 'tick', checked: web_.picked.has(b.key), onchange: e => { e.target.checked ? web_.picked.set(b.key, b) : web_.picked.delete(b.key); count(); } }),
       head(b, [b.authors.join(', '), b.year, b.language.toUpperCase()].filter(Boolean).join(' · '))))];

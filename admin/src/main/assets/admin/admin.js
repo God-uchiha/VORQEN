@@ -206,10 +206,19 @@ const titleKey = t => {
 };
 const LANG2 = { eng: 'en', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de', spa: 'es', ita: 'it', por: 'pt', chi: 'zh', zho: 'zh', jpn: 'ja', hin: 'hi', english: 'en', french: 'fr', german: 'de' };
 const lang2 = l => { const k = String(l || '').toLowerCase(); return LANG2[k] || k.slice(0, 2); };
+// One writer, spelled differently by different libraries.
+const SPELLINGS = { sunzi: 'sun tzu', 'sun zi': 'sun tzu', dostoyevsky: 'dostoevsky', chekov: 'chekhov', tolstoi: 'tolstoy' };
+const nameWords = authors => Object.entries(SPELLINGS).reduce((n, [from, to]) => n.replace(new RegExp('\\b' + from + '\\b', 'g'), to), plainWords((authors || []).join(' ')));
+// "Sun Tzu on the Art of War" is The Art of War.
+const workKey = (book, names) => {
+  const on = /^(.{2,40}?) on (the .+)$/i.exec(String(book.title));
+  return titleKey(on && plainWords(on[1]).split(' ').some(w => w.length > 2 && names.includes(w)) ? on[2] : book.title);
+};
 function sameBook(a, b) {
-  if (!titleKey(a.title) || titleKey(a.title) !== titleKey(b.title)) return false;
+  const x = nameWords(a.authors), y = nameWords(b.authors), names = (x + ' ' + y).split(' ');
+  if (!workKey(a, names) || workKey(a, names) !== workKey(b, names)) return false;
   if (a.language && b.language && lang2(a.language) !== lang2(b.language)) return false;
-  const one = plainWords((a.authors || []).join(' ')), two = plainWords((b.authors || []).join(' ')).split(' ');
+  const one = x, two = y.split(' ');
   return !one || !two[0] || one.split(' ').some(w => w.length > 2 && two.includes(w));
 }
 const asBook = d => ({ title: d.title, authors: d.authors || split(d.author), language: d.language });
