@@ -2,7 +2,6 @@ name: Clean shelf
 on:
   push:
     branches: [shelf-cleanup]
-    paths: [.github/workflows/clean-shelf.yml]
 permissions:
   contents: write
 jobs:
