@@ -19,7 +19,7 @@ const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : 
 window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   fetch(id, url, ext) { (window.__fetched ||= []).push(url); setTimeout(() => onApi(id, 200, JSON.stringify({ id: 'f'.repeat(63) + __fetched.length, name: 'book', ext, size: 900 })), 5) },
-  catalog(id) { onProgress(id, 50); setTimeout(() => onApi(id, 200, ''), 20) },
+  catalog(id, name) { onProgress(id, 50); setTimeout(() => onApi(id, 200, ''), 20) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
     __log.push(method + ' ' + path); const b = body && JSON.parse(body);
@@ -58,6 +58,7 @@ def route(r):
         return r.fulfill(headers=cors, json={"next": None, "results": [book(1, "Night Poems"), book(2, "Morning Songs"), {**book(3, "Locked"), "copyright": True}]})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
+    if path == "catalog/oapen.csv": return r.fulfill(body='url,title,authors,language,year,subjects,license\n"https://library.oapen.org/bitstream/20.500.12657/7/1/water fire.pdf","Water and Fire","Vale, Mara","English","2021","Climate","https://creativecommons.org/licenses/by/4.0/"\n', content_type="text/csv")
     if path == "catalog/gutenberg.csv": return r.fulfill(body=CSV, content_type="text/csv")
     if path.startswith("files/" + "e" * 64): return r.fulfill(body=PDF)
     if path.startswith("files/"): return r.fulfill(body=epub())
@@ -177,5 +178,9 @@ with sync_playwright() as p:
     page.evaluate("Object.assign(drafts[0], { title: 'Night Poems', author: 'Mara Vale', language: 'en', rights: 'own' }); shelf = [{ id: 'vq-1', sha256: 'a'.repeat(64), title: 'Night Poems', authors: ['Mara Vale'], categories: [], ext: 'epub' }]; window.__shelf = null; publish([...drafts])")
     page.wait_for_selector("text=Already in the app, so it was not published")
     check("a book already in the app is not published again", page.evaluate("!window.__shelf"))
+    page.evaluate("changeShelf('reset', () => [])"); page.evaluate("shelf = []; drafts = []; window.__shelf = null; tab = 'web'; web_.text = ''; render()")
+    page.select_option("select[aria-label='Library']", "oa"); page.wait_for_selector(".found")
+    page.click(".found"); page.click("text=Publish to app (1)"); page.wait_for_function("1") ; page.wait_for_timeout(1500)
+    check("a recent open access book is published by its link", page.evaluate("__shelf.books[0].title === 'Water and Fire' && __shelf.books[0].url.endsWith('water%20fire.pdf') && __shelf.books[0].ext === 'pdf' && __shelf.books[0].rights === 'cc'"))
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)

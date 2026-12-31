@@ -67,7 +67,7 @@ class Books {
             if (h.equals("release-assets.githubusercontent.com") || h.equals("objects.githubusercontent.com")) return true;
         }
         return "https".equals(u.getScheme()) && h != null && (h.equals("gutenberg.org") || h.endsWith(".gutenberg.org")
-                || h.equals("archive.org") || h.endsWith(".archive.org"));
+                || h.equals("library.oapen.org") || h.equals("archive.org") || h.endsWith(".archive.org"));
     }
 
     private JSONObject entry(String key) {

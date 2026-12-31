@@ -19,6 +19,12 @@ import android.widget.FrameLayout;
 import android.view.WindowManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.Reader;
+import java.io.Writer;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -68,7 +74,7 @@ public class AdminActivity extends Activity {
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
-            if (path.equals("catalog/gutenberg.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), "gutenberg.csv")));
+            if (path.matches("catalog/(gutenberg|oapen)\\.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), path.substring(8))));
             if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));
             String mime = path.endsWith(".bcmap") ? "application/octet-stream" : path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
             return new WebResourceResponse(mime, "utf-8", getAssets().open(path));
@@ -109,7 +115,7 @@ public class AdminActivity extends Activity {
         c.setInstanceFollowRedirects(false); // the token must not follow a redirect
         c.setRequestMethod(method);
         c.setConnectTimeout(20000);
-        c.setReadTimeout(120000);
+        c.setReadTimeout(300000); // OAPEN builds its list on request
         c.setRequestProperty("Authorization", "Bearer " + token());
         c.setRequestProperty("Accept", "application/vnd.github+json");
         c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
@@ -189,31 +195,40 @@ public class AdminActivity extends Activity {
             }).start();
         }
 
-        /** Keeps Project Gutenberg's own list of its books on the phone, renewed weekly. No key is sent. */
-        @JavascriptInterface public void catalog(int id) {
+        /** Keeps a library's own list of its books (Gutenberg or OAPEN) on the phone, renewed weekly. No key is sent. */
+        @JavascriptInterface public void catalog(int id, String which) {
             new Thread(() -> {
-                File kept = new File(getFilesDir(), "gutenberg.csv"), part = new File(getFilesDir(), "gutenberg.part");
+                boolean oapen = "oapen".equals(which);
+                String name = oapen ? "oapen" : "gutenberg";
+                File kept = new File(getFilesDir(), name + ".csv"), part = new File(getFilesDir(), name + ".part");
                 try {
                     if (kept.isFile() && System.currentTimeMillis() - kept.lastModified() < 7L * 86400000) { reply(id, 200, ""); return; }
-                    HttpURLConnection c = (HttpURLConnection) new URL("https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz").openConnection();
+                    HttpURLConnection c = (HttpURLConnection) new URL(oapen ? "https://library.oapen.org/download-export?format=csv"
+                            : "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz").openConnection();
                     c.setConnectTimeout(30000);
-                    c.setReadTimeout(120000);
+                    c.setReadTimeout(300000); // OAPEN builds its list on request
                     c.setRequestProperty("User-Agent", "VORQEN-Admin");
                     c.setRequestProperty("Accept-Encoding", "identity");
-                    if (c.getResponseCode() != 200) throw new IOException("Gutenberg answered with error " + c.getResponseCode());
+                    if (c.getResponseCode() != 200) throw new IOException("The library answered with error " + c.getResponseCode());
                     long total = c.getContentLengthLong(), read = 0;
                     int shown = -1;
-                    File packed = new File(getFilesDir(), "gutenberg.gz");
+                    File packed = new File(getFilesDir(), name + ".download");
                     try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(packed)) {
                         byte[] buf = new byte[65536];
                         for (int n; (n = in.read(buf)) > 0; ) {
                             o.write(buf, 0, n);
                             read += n;
-                            int pct = total > 0 ? (int) Math.min(100, read * 100 / total) : 0;
+                            // Without a known size, show how many megabytes have arrived.
+                            int pct = total > 0 ? (int) Math.min(100, read * 100 / total) : (int) (read >> 20);
                             if (pct != shown) js("onProgress(" + id + "," + (shown = pct) + ")");
                         }
                     }
-                    try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(packed)); OutputStream o = new FileOutputStream(part)) {
+                    if (oapen) {
+                        try (Reader in = new BufferedReader(new InputStreamReader(new FileInputStream(packed), java.nio.charset.StandardCharsets.UTF_8));
+                             Writer o = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(part), java.nio.charset.StandardCharsets.UTF_8))) {
+                            if (OapenList.reduce(in, o) == 0) throw new IOException("No free books found in the list");
+                        }
+                    } else try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(packed)); OutputStream o = new FileOutputStream(part)) {
                         byte[] buf = new byte[65536];
                         for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
                     }

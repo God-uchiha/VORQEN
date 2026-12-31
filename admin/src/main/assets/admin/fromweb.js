@@ -2,15 +2,15 @@
 // Books from a pasted link. Only the two open libraries whose rights can be checked:
 // Project Gutenberg (marked not in copyright) and old, freely readable books on the Internet Archive.
 const PD_UNTIL = new Date().getFullYear() - 96; // published this long ago: public domain in the US
-const web_ = { text: '', site: '', list: [], next: null, note: '', loading: false, picked: new Map(), size: 20, start: 0, lang: 'en' };
+const web_ = { text: '', site: '', list: [], next: null, note: '', loading: false, picked: new Map(), size: 20, start: 0, lang: 'en', source: 'gut' };
 // Well known books are offered before the rest of the catalog.
 const FAMOUS = new Set('132 1342 84 2701 1661 11 98 174 345 1232 2554 64317 5200 1400 768 1260 2600 28054 996 1184 135 2680 1998 4363 1497 205 76 74 120 43 35 36 164 46 1727 6130 514 45 113 236 4507 844 1952 219'.split(' '));
 
 // What the pasted text points at.
 function readLink(text) {
   const t = text.trim();
-  if (!t) return null;
-  if (!/^(https?:\/\/|www\.)|^[\w-]+(\.[\w-]+)+(\/|$)/i.test(t)) return { site: 'gut', words: t };
+  if (!t) return { site: web_.source, words: '' };
+  if (!/^(https?:\/\/|www\.)|^[\w-]+(\.[\w-]+)+(\/|$)/i.test(t)) return { site: web_.source, words: t };
   let u;
   try { u = new URL(/^https?:/i.test(t) ? t : 'https://' + t); } catch { return { error: 'That link is not complete.' }; }
   const host = u.hostname.replace(/^(www|m)\./, ''), parts = u.pathname.split('/').filter(Boolean);
@@ -21,12 +21,13 @@ function readLink(text) {
     // Any other Gutenberg page opens the whole library.
     return { site: 'gut', words: words(u.searchParams.get('query')) };
   }
+  if (/(^|\.)(oapen|doabooks)\.org$/.test(host)) return { site: 'oa', words: words(u.searchParams.get('query')) };
   if (host === 'archive.org') {
     if (parts[0] === 'details' && parts[1]) return { site: 'ia', item: parts[1] };
     const q = words(u.searchParams.get('query'));
     return q ? { site: 'ia', query: q } : { error: 'From the Internet Archive, paste a book, collection or search page.' };
   }
-  return { error: 'I can only take books from gutenberg.org and archive.org, where it can be checked that they are free to share. For other books, use Add books with a file you may publish.' };
+  return { error: 'I can only take books from gutenberg.org, oapen.org and archive.org, where it can be checked that they are free to share. For other books, use Add books with a file you may publish.' };
 }
 
 async function webJSON(url) {
@@ -59,17 +60,26 @@ const list_ = s => String(s || '').split(';').map(x => x.trim()).filter(Boolean)
 // "Austen, Jane, 1775-1817; Smith, A. [Illustrator]" keeps the writers only.
 const writers = s => list_(s).filter(x => !x.includes('[')).map(x => flipName(x.replace(/,\s*\d{0,4}\??\s*(BCE)?\s*-\s*\d{0,4}\??\s*(BCE)?$/, '').replace(/\s*\([^)]*\)/, '')));
 
-let catalog = null;
-async function loadCatalog() {
-  if (catalog) return catalog;
-  await call(id => Admin.catalog(id), p => { const e = $('#web-load'); if (e) e.textContent = `Getting the book list: ${p}%`; });
-  const rows = csvRows(await (await fetch('/catalog/gutenberg.csv')).text());
+const catalogs = {};
+async function loadCatalog(site) {
+  if (catalogs[site]) return catalogs[site];
+  const name = site === 'oa' ? 'oapen' : 'gutenberg';
+  await call(id => Admin.catalog(id, name), p => { const e = $('#web-load'); if (e) e.textContent = `Getting the book list: ${p}${site === 'oa' ? ' MB' : '%'}`; });
+  const rows = csvRows(await (await fetch(`/catalog/${name}.csv`)).text());
   const at = Object.fromEntries(rows.shift().map((name, i) => [name.replace(/^\ufeff/, ''), i]));
+  if (site === 'oa') return catalogs.oa = rows.map(r => ({ url: r[at.url], title: r[at.title], language: r[at.language], authors: r[at.authors], subjects: r[at.subjects], year: r[at.year], shelves: '' }));
   const books = rows.filter(r => r[at.Type] === 'Text');
   if (!books.length) throw new Error('The book list could not be read.');
-  return catalog = books.map(r => ({ id: r[at['Text#']], title: r[at.Title], language: r[at.Language], authors: r[at.Authors], subjects: r[at.Subjects], shelves: r[at.Bookshelves] }));
+  return catalogs.gut = books.map(r => ({ id: r[at['Text#']], title: r[at.Title], language: r[at.Language], authors: r[at.Authors], subjects: r[at.Subjects], shelves: r[at.Bookshelves] }));
 }
 function fromRow(r) {
+  if (r.url) {
+    // Open access books from university publishers, any year.
+    const tail = r.url.split('/bitstream/')[1] || r.url;
+    return { key: 'oa-' + tail.replace(/[^\w]+/g, '-').slice(0, 80), title: r.title.replace(/\s+/g, ' ').trim(), authors: String(r.authors).split('||').map(flipName).filter(Boolean), language: r.language,
+      year: String(r.year || '').slice(0, 4), cover: '', subjects: String(r.subjects).split('||').filter(Boolean), description: '',
+      url: encodeURI(decodeURI(r.url)), ext: 'pdf', rights: 'cc', note: 'OAPEN Library' };
+  }
   const subjects = [...list_(r.shelves).map(x => x.replace(/^Category: /, '')), ...list_(r.subjects)];
   return { key: 'gut-' + r.id, title: r.title.replace(/\s+/g, ' ').trim(), authors: writers(r.authors), language: r.language.split(';')[0].trim(),
     cover: `https://www.gutenberg.org/cache/epub/${r.id}/pg${r.id}.cover.medium.jpg`, subjects, description: '',
@@ -77,8 +87,9 @@ function fromRow(r) {
 }
 const shuffle = list => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
 function matching(link) {
+  const catalog = catalogs[link.site];
   if (link.id) return catalog.filter(r => r.id === link.id);
-  const inLanguage = catalog.filter(r => !web_.lang || r.language.split(';').some(l => l.trim() === web_.lang));
+  const inLanguage = catalog.filter(r => !web_.lang || r.language.split(';').some(l => lang2(l.trim()) === web_.lang));
   const words = plainWords(link.words).split(' ').filter(Boolean);
   // No words: a fresh mix every time, famous books first.
   if (!words.length) return [...shuffle(inLanguage.filter(r => FAMOUS.has(r.id))), ...shuffle(inLanguage.filter(r => !FAMOUS.has(r.id)))];
@@ -94,7 +105,7 @@ function page() {
   const out = [];
   let hidden = 0, i = web_.start;
   for (; i < web_.list.length && out.length < web_.size; i++) {
-    const b = web_.site === 'gut' ? fromRow(web_.list[i]) : web_.list[i];
+    const b = web_.site !== 'ia' ? fromRow(web_.list[i]) : web_.list[i];
     added(b) ? hidden++ : out.push(b);
   }
   return { out, hidden, end: i };
@@ -125,8 +136,8 @@ async function findBooks(more) {
   if (link.error) return render();
   web_.loading = true; render();
   try {
-    if (link.site === 'gut') {
-      await loadCatalog();
+    if (link.site !== 'ia') {
+      await loadCatalog(link.site);
       web_.list = matching(link);
     } else {
       const from = more ? web_.next : 1;
@@ -157,7 +168,7 @@ async function iaFile(book) {
 }
 
 // Gutenberg books are listed by their address: nothing is downloaded or uploaded here, so they publish in seconds.
-const linkEntry = b => ({ id: 'vq-' + b.key, sha256: b.key, ext: 'epub', url: b.url, title: b.title, authors: b.authors,
+const linkEntry = b => ({ id: 'vq-' + b.key, sha256: b.key, ext: b.ext, url: b.url, title: b.title, authors: b.authors,
   categories: split(guessCategory(b.subjects, b.title)), language: lang2(b.language), description: b.description.slice(0, 300), cover: b.cover, rights: b.rights, note: b.note, added: Date.now() });
 async function publishLinks(books) {
   let added = 0;
@@ -234,11 +245,12 @@ function webScreen() {
   const all = out.length && out.every(b => web_.picked.has(b.key));
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
   return [h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
+      choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['oa', 'OAPEN (newer free books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
       h('div', { class: 'two' }, choose('Show at a time', web_.size, [[10, '10 books'], [20, '20 books'], [50, '50 books'], [100, '100 books']], v => { web_.size = +v; render(); }),
         choose('Language', web_.lang, [['en', 'English'], ['hi', 'Hindi'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['', 'Any']], v => { web_.lang = v; if (web_.list.length) findBooks(); })),
       h('button', { class: 'primary wide', disabled: web_.loading }, web_.loading ? 'Looking…' : 'Find books')),
-    web_.loading ? h('p', { class: 'muted', id: 'web-load' }, web_.site === 'gut' && !catalog ? 'Getting the book list (first time only takes longest)…' : 'Looking…') : null,
-    !web_.list.length ? h('p', { class: 'muted' }, `Try gutenberg.org, or an archive.org link. From the Archive, only books printed in ${PD_UNTIL} or earlier are shown.`) : null,
+    web_.loading ? h('p', { class: 'muted', id: 'web-load' }, web_.site !== 'ia' && !catalogs[web_.site] ? 'Getting the book list (first time only takes longest)…' : 'Looking…') : null,
+    !web_.list.length ? h('p', { class: 'muted' }, 'Gutenberg and OAPEN show their free books from any year. Pick one and tap Find books.') : null,
     web_.note ? h('p', { class: 'bad' }, web_.note) : null,
     hidden ? h('p', { class: 'muted' }, `${hidden} you already added are hidden.`) : null,
     web_.list.length && !web_.loading ? [h('div', { class: 'two' },
