@@ -172,7 +172,9 @@ const Catalog = (() => {
   const SHELF = 'https://raw.githubusercontent.com/God-uchiha/VORQEN/main/shelf.json';
   // Book files sit in the releases shelf, shelf-2 …; pictures in the covers folder.
   const SHELF_FILES = /^https:\/\/github\.com\/God-uchiha\/VORQEN\/releases\/download\/shelf(-\d+)?\/[a-f0-9]{64}\.(epub|pdf|txt)$/;
-  const picture = v => /^data:image\/|^https:\/\/raw\.githubusercontent\.com\/God-uchiha\/VORQEN\/main\/covers\/[a-f0-9]{64}-(cover|back|spine)-[a-f0-9]+\.jpg$|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(v) ? v : null;
+  // A listed Project Gutenberg book is fetched from Gutenberg itself.
+  const LINKED = /^https:\/\/www\.gutenberg\.org\/(ebooks|cache\/epub)\/[\w./-]+$/;
+  const picture = v => LINKED.test(v) && /\.jpg$/.test(v) ? v : /^data:image\/|^https:\/\/raw\.githubusercontent\.com\/God-uchiha\/VORQEN\/main\/covers\/[a-f0-9]{64}-(cover|back|spine)-[a-f0-9]+\.jpg$|^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg$/.test(v) ? v : null;
   // GitHub's API shows a new book at once; the plain file address lags by some minutes but has no hourly limit.
   const SHELF_NOW = 'https://api.github.com/repos/God-uchiha/VORQEN/contents/shelf.json?ref=main';
   async function shelfData() {
@@ -194,11 +196,11 @@ const Catalog = (() => {
     let data;
     try { data = await shelfData(); }
     catch (e) { if (/404/.test(e.message)) return []; throw e; }
-    return (data.books || []).filter(b => b.title && SHELF_FILES.test(b.url) && ['epub', 'pdf', 'txt'].includes(b.ext)).map(b => ({
+    return (data.books || []).filter(b => b.title && (SHELF_FILES.test(b.url) || LINKED.test(b.url)) && ['epub', 'pdf', 'txt'].includes(b.ext)).map(b => ({
       id: String(b.id), source: 'shelf', title: String(b.title), authors: b.authors || [], cover: picture(b.cover),
       language: b.language, year: b.year, added: b.added, isbn: b.isbn, publisher: b.publisher, back: picture(b.back), spine: picture(b.spine), subjects: b.categories || [], description: plain(b.description), access: 'shelf',
-      file: { url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights },
-      files: [{ url: b.url, ext: b.ext, size: b.size, md5: b.sha256, license: b.rights }, ...(b.files || []).filter(f => SHELF_FILES.test(f.url) && ['epub', 'pdf', 'txt'].includes(f.ext) && f.ext !== b.ext)
+      file: { url: b.url, ext: b.ext, size: b.size, md5: /^[a-f0-9]{64}$/.test(b.sha256) ? b.sha256 : '', license: b.rights },
+      files: [{ url: b.url, ext: b.ext, size: b.size, md5: /^[a-f0-9]{64}$/.test(b.sha256) ? b.sha256 : '', license: b.rights }, ...(b.files || []).filter(f => SHELF_FILES.test(f.url) && ['epub', 'pdf', 'txt'].includes(f.ext) && f.ext !== b.ext)
         .map(f => ({ url: f.url, ext: f.ext, size: f.size, md5: f.sha256, license: b.rights }))]
     }));
   }

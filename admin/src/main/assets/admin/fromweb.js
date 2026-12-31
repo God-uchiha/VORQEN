@@ -43,7 +43,7 @@ function fromGut(b) {
   if (b.copyright !== false || !url) return null;
   const subjects = [...(b.bookshelves || []), ...(b.subjects || [])];
   return { key: 'gut-' + b.id, title: b.title.replace(/\s*:?\s*\$b\s*/g, ': ').trim(), authors: (b.authors || []).map(a => flipName(a.name)), language: (b.languages || [])[0] || '',
-    cover: find('image/jpeg') || '', subjects, description: (b.summaries || [])[0] || '', url, ext: 'epub', rights: 'public-domain', note: 'Project Gutenberg #' + b.id };
+    cover: find('image/jpeg') || '', subjects, id: b.id, description: (b.summaries || [])[0] || '', url, ext: 'epub', rights: 'public-domain', note: 'Project Gutenberg #' + b.id };
 }
 const fromIA = d => ({ key: 'ia-' + d.identifier, ia: d.identifier, title: String([].concat(d.title || d.identifier)[0]), authors: [].concat(d.creator || []).map(flipName),
   language: String([].concat(d.language || '')[0]), year: String(d.date || '').slice(0, 4), cover: 'https://archive.org/services/img/' + encodeURIComponent(d.identifier), subjects: [].concat(d.subject || []) });
@@ -98,11 +98,66 @@ async function iaFile(book) {
   return { url: `https://archive.org/download/${encodeURIComponent(book.ia)}/${f.name.split('/').map(encodeURIComponent).join('/')}`, ext: f.name.split('.').pop().toLowerCase() };
 }
 
-// Downloads the ticked books. Those with proven rights are published straight away.
+// Gutenberg books are listed by their address: nothing is downloaded or uploaded here, so hundreds take seconds.
+const LIMIT = 1000; // per tap, so the book list stays quick to load on readers' phones
+const linkEntry = b => ({ id: 'vq-' + b.key, sha256: b.key, ext: 'epub', url: b.url, title: b.title, authors: b.authors,
+  categories: split(guessCategory(b.subjects, b.title)), language: lang2(b.language), description: b.description.slice(0, 300), cover: b.cover, rights: b.rights, note: b.note, added: Date.now() });
+async function publishLinks(books) {
+  let added = 0;
+  await changeShelf(`Shelf: add ${books.length} books by link`, list => {
+    // Looked up by title, so a thousand books are compared quickly.
+    const have = new Map();
+    const keep = x => { const k = titleKey(x.title); have.set(k, [...have.get(k) || [], x]); };
+    list.forEach(keep);
+    const fresh = books.filter(b => {
+      const x = asBook(b);
+      if ((have.get(titleKey(b.title)) || []).some(s => s.sha256 === b.key || sameBook(s, x))) return false;
+      keep({ ...x, sha256: b.key });
+      return true;
+    }).map(linkEntry);
+    added = fresh.length;
+    return [...fresh, ...list];
+  }).then(next => { shelf = next; });
+  return added;
+}
+const startLinks = text => { begin(text); tab = 'web'; render(); };
+
+// Walks every page of the search and lists all of it.
+async function importAll() {
+  if (busy || web_.loading) return;
+  startLinks('Collecting books…');
+  const found = [...web_.list];
+  let next = web_.next;
+  while (next && found.length < LIMIT && !stopping) {
+    note(`Collected ${found.length} books…`, Math.round(found.length * 100 / LIMIT));
+    try {
+      const d = await webJSON(next);
+      found.push(...d.results.map(fromGut).filter(Boolean));
+      next = d.next?.replace(/^http:/, 'https:') || null;
+    } catch { toast('The library stopped answering. Adding what was collected.'); break; }
+  }
+  note(`Publishing ${Math.min(found.length, LIMIT)} books…`, 100);
+  try {
+    const n = await publishLinks(found.slice(0, LIMIT));
+    web_.list = found; web_.next = next; web_.picked.clear();
+    toast(n ? `${n} books published` : 'All of these are already in the app');
+  } catch (e) { toast(e.message); }
+  end();
+}
+
+// Publishes the ticked books. Archive books are files, so they are downloaded first.
 async function takeBooks() {
-  const books = web_.list.filter(b => web_.picked.has(b.key) && !inApp(b));
-  if (!books.length || busy) return;
+  const ticked = web_.list.filter(b => web_.picked.has(b.key) && !inApp(b));
+  if (!ticked.length || busy) return;
   web_.picked.clear();
+  const linked = ticked.filter(b => !b.ia), books = ticked.filter(b => b.ia);
+  if (linked.length) {
+    startLinks('Publishing…');
+    try { const n = await publishLinks(linked); toast(n === 1 ? 'Published' : `${n} books published`); }
+    catch (e) { toast(e.message); }
+    end();
+  }
+  if (!books.length) return;
   begin('Downloading…');
   const added = [], failed = [];
   for (const [i, b] of books.entries()) {
@@ -135,6 +190,7 @@ function webScreen() {
     h('p', { class: 'muted' }, `Works with gutenberg.org and archive.org. From the Archive, only books printed in ${PD_UNTIL} or earlier are shown.`),
     web_.note ? h('p', { class: 'bad' }, web_.note) : null,
     free.length ? h('div', { class: 'row' }, h('button', { onclick: () => { const all = web_.picked.size === free.length; web_.picked = new Set(all ? [] : free.map(b => b.key)); render(); } }, web_.picked.size === free.length ? 'Clear' : `Select all ${free.length}`), button) : null,
+    web_.list.length && !web_.list[0].ia ? h('button', { class: 'primary wide', disabled: !!busy, onclick: importAll }, web_.next ? `Import all (up to ${LIMIT})` : `Import all ${web_.list.length}`) : null,
     web_.list.map(b => {
       const there = inApp(b);
       return h('label', { class: 'card found' + (there ? ' there' : '') },
