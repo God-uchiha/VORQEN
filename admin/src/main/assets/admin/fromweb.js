@@ -2,6 +2,7 @@
 // Books from a pasted link. Only the two open libraries whose rights can be checked:
 // Project Gutenberg (marked not in copyright) and old, freely readable books on the Internet Archive.
 const PD_UNTIL = new Date().getFullYear() - 96; // published this long ago: public domain in the US
+const address = u => u ? encodeURI(decodeURI(u)) : '';
 const web_ = { text: '', site: '', list: [], next: null, note: '', loading: false, picked: new Map(), size: 20, start: 0, lang: 'en', source: 'gut' };
 // Well known books are offered before the rest of the catalog.
 const FAMOUS = new Set('132 1342 84 2701 1661 11 98 174 345 1232 2554 64317 5200 1400 768 1260 2600 28054 996 1184 135 2680 1998 4363 1497 205 76 74 120 43 35 36 164 46 1727 6130 514 45 113 236 4507 844 1952 219'.split(' '));
@@ -67,7 +68,7 @@ async function loadCatalog(site) {
   await call(id => Admin.catalog(id, name), p => { const e = $('#web-load'); if (e) e.textContent = `Getting the book list: ${p}${site === 'oa' ? ' MB' : '%'}`; });
   const rows = csvRows(await (await fetch(`/catalog/${name}.csv`)).text());
   const at = Object.fromEntries(rows.shift().map((name, i) => [name.replace(/^\ufeff/, ''), i]));
-  if (site === 'oa') return catalogs.oa = rows.map(r => ({ url: r[at.url], title: r[at.title], language: r[at.language], authors: r[at.authors], subjects: r[at.subjects], year: r[at.year], shelves: '' }));
+  if (site === 'oa') return catalogs.oa = rows.map(r => ({ url: r[at.url], title: r[at.title], language: r[at.language], authors: r[at.authors], subjects: r[at.subjects], year: r[at.year], cover: r[at.cover] || '', shelves: '' }));
   const books = rows.filter(r => r[at.Type] === 'Text');
   if (!books.length) throw new Error('The book list could not be read.');
   return catalogs.gut = books.map(r => ({ id: r[at['Text#']], title: r[at.Title], language: r[at.Language], authors: r[at.Authors], subjects: r[at.Subjects], shelves: r[at.Bookshelves] }));
@@ -77,8 +78,8 @@ function fromRow(r) {
     // Open access books from university publishers, any year.
     const tail = r.url.split('/bitstream/')[1] || r.url;
     return { key: 'oa-' + tail.replace(/[^\w]+/g, '-').slice(0, 80), title: r.title.replace(/\s+/g, ' ').trim(), authors: String(r.authors).split('||').map(flipName).filter(Boolean), language: r.language,
-      year: String(r.year || '').slice(0, 4), cover: '', subjects: String(r.subjects).split('||').filter(Boolean), description: '',
-      url: encodeURI(decodeURI(r.url)), ext: 'pdf', rights: 'cc', note: 'OAPEN Library' };
+      year: String(r.year || '').slice(0, 4), cover: address(r.cover), subjects: String(r.subjects).split('||').filter(Boolean), description: '',
+      url: address(r.url), ext: 'pdf', rights: 'cc', note: 'OAPEN Library' };
   }
   const subjects = [...list_(r.shelves).map(x => x.replace(/^Category: /, '')), ...list_(r.subjects)];
   return { key: 'gut-' + r.id, title: r.title.replace(/\s+/g, ' ').trim(), authors: writers(r.authors), language: r.language.split(';')[0].trim(),
@@ -126,6 +127,21 @@ async function iaPage(link, page) {
   // A details page is one book or a whole collection.
   const one = await search('identifier:' + id);
   return one.list.length ? one : search('collection:' + id);
+}
+
+// Books published before covers were read get theirs now.
+const bare = () => shelf.filter(s => !s.cover && String(s.sha256).startsWith('oa-'));
+async function addCovers() {
+  if (busy) return;
+  startLinks('Getting covers…');
+  try {
+    await loadCatalog('oa');
+    const covers = new Map(catalogs.oa.filter(r => r.cover).map(r => [address(r.url), address(r.cover)]));
+    let n = 0;
+    await changeShelf('Shelf: add covers', list => { n = 0; return list.map(b => !b.cover && covers.has(b.url) ? (n++, { ...b, cover: covers.get(b.url) }) : b); }).then(next => { shelf = next; });
+    toast(n ? `Covers added to ${n} books` : 'The library has no covers for these');
+  } catch (e) { toast(e.message); }
+  end();
 }
 
 async function findBooks(more) {
@@ -244,7 +260,8 @@ function webScreen() {
   count();
   const all = out.length && out.every(b => web_.picked.has(b.key));
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
-  return [h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
+  return [bare().length ? h('button', { class: 'primary wide', disabled: !!busy, onclick: addCovers }, `Add missing covers (${bare().length} books)`) : null,
+    h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
       choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['oa', 'OAPEN (newer free books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
       h('div', { class: 'two' }, choose('Show at a time', web_.size, [[10, '10 books'], [20, '20 books'], [50, '50 books'], [100, '100 books']], v => { web_.size = +v; render(); }),
         choose('Language', web_.lang, [['en', 'English'], ['hi', 'Hindi'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['', 'Any']], v => { web_.lang = v; if (web_.list.length) findBooks(); })),

@@ -8,7 +8,7 @@ import java.util.List;
 
 /** Cuts OAPEN's very large export down to the few columns the admin shows, one row at a time. */
 final class OapenList {
-    static final String HEADER = "url,title,authors,language,year,subjects,license";
+    static final String HEADER = "url,title,authors,language,year,subjects,license,cover";
 
     static int reduce(Reader in, Writer out) throws IOException {
         List<String> head = row(in);
@@ -17,9 +17,13 @@ final class OapenList {
         out.write(HEADER + "\n");
         int kept = 0;
         for (List<String> r; (r = row(in)) != null; ) {
-            String url = "";
+            String url = "", cover = "";
             for (String u : all(head, r, "BITSTREAM Download URL").split("\\|\\|")) {
-                if (u.startsWith("https://library.oapen.org/bitstream/") && u.toLowerCase().endsWith(".pdf")) { url = u; break; }
+                if (!u.startsWith("https://library.oapen.org/bitstream/")) continue;
+                String low = u.toLowerCase();
+                if (url.isEmpty() && low.endsWith(".pdf")) url = u;
+                // The picture of the first page is preferred; a separate cover image will do.
+                if (low.endsWith(".pdf.jpg") || (cover.isEmpty() && low.endsWith(".jpg"))) cover = u;
             }
             String license = first(all(head, r, "BITSTREAM License")), title = first(all(head, r, "dc.title"));
             String type = all(head, r, "dc.type").toLowerCase();
@@ -27,7 +31,7 @@ final class OapenList {
             String authors = all(head, r, "dc.contributor.author");
             if (authors.isEmpty()) authors = all(head, r, "dc.contributor.editor");
             String[] cells = {url, title, authors, first(all(head, r, "dc.language")), first(all(head, r, "dc.date.issued")),
-                    all(head, r, "dc.subject.other"), license};
+                    all(head, r, "dc.subject.other"), license, cover};
             for (int i = 0; i < cells.length; i++) out.write((i > 0 ? "," : "") + "\"" + cells[i].replace("\"", "\"\"") + "\"");
             out.write("\n");
             kept++;

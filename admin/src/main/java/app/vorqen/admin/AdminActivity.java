@@ -202,7 +202,7 @@ public class AdminActivity extends Activity {
                 String name = oapen ? "oapen" : "gutenberg";
                 File kept = new File(getFilesDir(), name + ".csv"), part = new File(getFilesDir(), name + ".part");
                 try {
-                    if (kept.isFile() && System.currentTimeMillis() - kept.lastModified() < 7L * 86400000) { reply(id, 200, ""); return; }
+                    if (kept.isFile() && System.currentTimeMillis() - kept.lastModified() < 7L * 86400000 && (!oapen || current(kept))) { reply(id, 200, ""); return; }
                     HttpURLConnection c = (HttpURLConnection) new URL(oapen ? "https://library.oapen.org/download-export?format=csv"
                             : "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz").openConnection();
                     c.setConnectTimeout(30000);
@@ -241,6 +241,13 @@ public class AdminActivity extends Activity {
                     if (kept.isFile()) reply(id, 200, ""); else reply(id, 0, "Could not get the book list: " + e.getMessage());
                 }
             }).start();
+        }
+
+        /** A list saved by an older version lacks newer columns. */
+        private boolean current(File list) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(list), java.nio.charset.StandardCharsets.UTF_8))) {
+                return OapenList.HEADER.equals(r.readLine());
+            } catch (IOException e) { return false; }
         }
 
         /** Downloads a book from one of the two open libraries. No key is sent. */

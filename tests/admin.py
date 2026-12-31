@@ -58,7 +58,7 @@ def route(r):
         return r.fulfill(headers=cors, json={"next": None, "results": [book(1, "Night Poems"), book(2, "Morning Songs"), {**book(3, "Locked"), "copyright": True}]})
     if not u.startswith(ORIGIN): return r.abort()
     path = u[len(ORIGIN) + 1:]
-    if path == "catalog/oapen.csv": return r.fulfill(body='url,title,authors,language,year,subjects,license\n"https://library.oapen.org/bitstream/20.500.12657/7/1/water fire.pdf","Water and Fire","Vale, Mara","English","2021","Climate","https://creativecommons.org/licenses/by/4.0/"\n', content_type="text/csv")
+    if path == "catalog/oapen.csv": return r.fulfill(body='url,title,authors,language,year,subjects,license,cover\n"https://library.oapen.org/bitstream/20.500.12657/7/1/water fire.pdf","Water and Fire","Vale, Mara","English","2021","Climate","https://creativecommons.org/licenses/by/4.0/","https://library.oapen.org/bitstream/20.500.12657/7/2/water fire.pdf.jpg"\n', content_type="text/csv")
     if path == "catalog/gutenberg.csv": return r.fulfill(body=CSV, content_type="text/csv")
     if path.startswith("files/" + "e" * 64): return r.fulfill(body=PDF)
     if path.startswith("files/"): return r.fulfill(body=epub())
@@ -182,5 +182,8 @@ with sync_playwright() as p:
     page.select_option("select[aria-label='Library']", "oa"); page.wait_for_selector(".found")
     page.click(".found"); page.click("text=Publish to app (1)"); page.wait_for_function("1") ; page.wait_for_timeout(1500)
     check("a recent open access book is published by its link", page.evaluate("__shelf.books[0].title === 'Water and Fire' && __shelf.books[0].url.endsWith('water%20fire.pdf') && __shelf.books[0].ext === 'pdf' && __shelf.books[0].rights === 'cc'"))
+    page.evaluate("changeShelf('old', list => list.map(b => ({ ...b, cover: '' }))).then(n => { shelf = n })"); page.wait_for_timeout(500); page.evaluate("render()")
+    page.click("text=Add missing covers (1 books)"); page.wait_for_timeout(1500)
+    check("covers are added to books already published", page.evaluate("__shelf.books[0].cover.endsWith('water%20fire.pdf.jpg')"))
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)
