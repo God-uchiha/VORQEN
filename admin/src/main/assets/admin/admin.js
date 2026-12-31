@@ -551,6 +551,9 @@ async function refresh() {
     await restore();
     if (drafts.length) tab = 'add';
     render();
+    // Only once the shelf and Waiting are loaded, so nothing downloaded gets overwritten.
+    window.collect = () => Admin.collect();
+    collect();
   }
   catch (e) { fill(view, h('p', {}, e.message), h('button', { class: 'wide', onclick: refresh }, 'Retry'), h('button', { class: 'wide', onclick: () => { Admin.signOut(); signIn(); } }, 'Sign out')); }
 }

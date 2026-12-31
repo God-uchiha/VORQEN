@@ -311,6 +311,12 @@ public class AdminActivity extends Activity {
             }).start();
         }
 
+        @JavascriptInterface public void browser() {
+            runOnUiThread(() -> startActivity(new Intent(AdminActivity.this, BrowserActivity.class)));
+        }
+        /** Hands over the books the built-in browser downloaded. */
+        @JavascriptInterface public void collect() { new Thread(AdminActivity.this::takeInbox).start(); }
+
         @JavascriptInterface public void pick() {
             runOnUiThread(() -> {
                 try {
@@ -352,6 +358,27 @@ public class AdminActivity extends Activity {
         @JavascriptInterface public void discard(String id) {
             try { local(id).delete(); } catch (IOException ignored) {}
         }
+    }
+
+    private synchronized void takeInbox() {
+        File[] folders = new File(getFilesDir(), "inbox").listFiles(File::isDirectory);
+        if (folders == null) return;
+        JSONArray got = new JSONArray();
+        for (File folder : folders) {
+            File[] files = folder.listFiles();
+            if (files != null) for (File f : files) {
+                try { got.put(keep(new FileInputStream(f), f.getName(), f.getName().endsWith(".pdf") ? "pdf" : "epub", null)); }
+                catch (Exception e) { js("onPickError(" + JSONObject.quote(String.valueOf(e.getMessage())) + ")"); }
+                f.delete();
+            }
+            folder.delete();
+        }
+        if (got.length() > 0) js("onPicked(" + got + ")");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        js("window.collect&&collect()");
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {

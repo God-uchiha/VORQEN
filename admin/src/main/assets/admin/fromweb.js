@@ -263,7 +263,8 @@ function webScreen() {
   count();
   const all = out.length && out.every(b => web_.picked.has(b.key));
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
-  return [h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
+  return [h('button', { class: 'wide', onclick: () => Admin.browser() }, '🌐 Open browser (sign in and download)'),
+    h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
       choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['ia', 'Internet Archive (old books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
       h('div', { class: 'two' }, choose('Show at a time', web_.size, [10, 20, 50, 100, 200, 400, 800, 1000].map(n => [n, n + ' books']), v => { web_.size = +v; if (web_.site === 'web') findBooks(); else if (web_.site === 'ia' && web_.next) findBooks(true); else render(); }),
         choose('Language', web_.lang, [['en', 'English'], ['hi', 'Hindi'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['', 'Any']], v => { web_.lang = v; if (web_.list.length) findBooks(); })),

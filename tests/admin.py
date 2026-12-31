@@ -20,6 +20,7 @@ window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   fetch(id, url, ext) { (window.__fetched ||= []).push(url); setTimeout(() => onApi(id, 200, JSON.stringify({ id: 'f'.repeat(63) + __fetched.length, name: 'book', ext, size: 900 })), 5) },
   page(id, url) { const p = (window.__pages || {})[url]; setTimeout(() => onApi(id, p ? 200 : 0, p ? JSON.stringify({ url, text: p }) : 'The website answered with error 404'), 5) },
+  browser() { window.__browsed = true }, collect() { window.__collected = true },
   catalog(id, name) { onProgress(id, 50); setTimeout(() => onApi(id, 200, ''), 20) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
@@ -210,5 +211,7 @@ with sync_playwright() as p:
     check("a website book is copied and published", page.evaluate("__fetched[0] === 'https://opds.example/r.epub' && __shelf.books[0].url.includes('github')"))
     page.evaluate("tab = 'web'; render()")
     check("up to 1000 books can be shown", page.locator("select[aria-label='Show at a time'] option").count() == 8)
+    page.click("text=Open browser")
+    check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)
