@@ -240,7 +240,6 @@ async function takeBooks(now) {
       const got = await call(id => Admin.fetch(id, file.url, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
       if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) { Admin.discard(got.id); continue; }
       const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
-      d.copied = true;
       drafts.push(d); added.push(d); save();
     } catch (e) { failed.push(`${b.title}: ${e.message}`); }
   }

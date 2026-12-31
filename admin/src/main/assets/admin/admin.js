@@ -292,7 +292,7 @@ async function send(store, home, name, fileId, size, progress, keep = true) {
 const hex = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const base64 = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
 async function editions(d, store, home, progress) {
-  if (d.ext !== 'pdf' || d.size > 80e6 || d.copied) return [];
+  if (d.ext !== 'pdf' || d.size > 80e6) return [];
   let made;
   try { made = await Convert.make(d, new Uint8Array(await (await fetch('/files/' + d.id)).arrayBuffer()), p => progress(p * 100)); }
   catch { d.warning = 'could not be read'; return []; }
