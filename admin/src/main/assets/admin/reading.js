@@ -3,7 +3,7 @@
 // thoughtful classics. No textbooks, study material, magazines, reports or reference works.
 const STUDY = new RegExp([
   'text-?books?', 'study and teaching', 'study guides?', 'examinations?\\b', 'exercises', 'lesson plans?', 'curricul', 'pedagog', '\\beducation\\b', 'teaching\\b',
-  '\\bgrammar', '\\breaders \\(', '-- readers\\b', '\\bprimers?\\b', 'arithmetic', 'algebra', 'geometry', 'calculus', 'trigonometry',
+  '\\bgrammar', '\\breaders \\(', '-- readers\\b', '\\bprimers?\\b', 'lessons (in|on)\\b', 'vocabular', 'phrase ?book', 'arithmetic', 'algebra', 'geometry', 'calculus', 'trigonometry',
   'elements of', 'principles of', 'introduction to', 'introductory', 'outlines? of', 'treatise', '\\bmanual\\b', 'hand-?book', 'guide ?books?', 'laboratory', 'specifications?',
   'proceedings', 'transactions of', 'bulletin', '\\breports?\\b', '\\bjournal of\\b', 'magazine', 'periodical', 'newsletter', 'newspaper', 'gazette', 'quarterly', 'charivari', 'notes and queries',
   'dictionar', 'encyclop', 'catalog', 'bibliograph', '\\bindex\\b', 'statistics', 'history and criticism', 'sermons', 'commentar', 'vol(ume|\\.)? *[\\divxl]+,? *no\\.? *\\d',
