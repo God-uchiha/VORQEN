@@ -1,0 +1,115 @@
+'use strict';
+// Reads any website for books. A book is taken only when the site itself marks it free to share
+// (a Creative Commons or public domain licence), either in its catalog (OPDS) or on the page.
+const FREE = /creativecommons\.org\/(licenses|publicdomain)\//i;
+const PAGES = 150; // the most pages read from one site in one go
+
+const licenceOf = href => /publicdomain/i.test(href) ? 'public-domain' : 'cc';
+const absolute = (href, base) => { try { const u = new URL(href, base); u.hash = ''; return /^https?:$/.test(u.protocol) ? u.href.replace(/^http:/, 'https:') : ''; } catch { return ''; } };
+const kind = (href, type = '') => /epub/i.test(type) || /\.epub(\?|$)/i.test(href) ? 'epub' : /application\/pdf/i.test(type) || /\.pdf(\?|$)/i.test(href) ? 'pdf' : '';
+const webBook = (site, b) => ({ key: 'web-' + b.url, web: true, authors: [], subjects: [], language: '', year: '', cover: '', description: '', note: 'From ' + site, ...b });
+
+// An OPDS catalog: the list format many book sites publish.
+function readCatalog(doc, base, site) {
+  const all = (node, name) => [...node.getElementsByTagNameNS('*', name)];
+  const text = (node, name) => all(node, name)[0]?.textContent.trim() || '';
+  const marked = node => {
+    const link = all(node, 'link').find(l => FREE.test(l.getAttribute('href') || ''))?.getAttribute('href');
+    if (link) return licenceOf(link);
+    const said = [...all(node, 'rights'), ...all(node, 'license')].map(x => x.textContent).join(' ');
+    return FREE.test(said) ? licenceOf(said) : /public domain|\bCC0\b/i.test(said) ? 'public-domain' : /\bCC[ -]BY/i.test(said) ? 'cc' : '';
+  };
+  const feed = doc.documentElement, whole = marked({ getElementsByTagNameNS: (ns, name) => [...feed.children].filter(c => c.localName === name) });
+  const out = { books: [], links: [], locked: 0 };
+  for (const e of all(doc, 'entry')) {
+    const links = all(e, 'link').map(l => ({ href: absolute(l.getAttribute('href'), base), type: l.getAttribute('type') || '', rel: l.getAttribute('rel') || '' })).filter(l => l.href);
+    // Only open downloads: nothing that must be bought, borrowed or signed up for.
+    const files = links.filter(l => /acquisition(\/open-access)?$/.test(l.rel) && kind(l.href, l.type));
+    const file = files.find(l => kind(l.href, l.type) === 'epub') || files[0];
+    if (!file) { out.links.push(...links.filter(l => /atom\+xml/.test(l.type)).map(l => l.href)); continue; }
+    const rights = marked(e) || whole;
+    if (!rights) { out.locked++; continue; }
+    out.books.push(webBook(site, { url: file.href, ext: kind(file.href, file.type), rights, title: text(e, 'title'),
+      authors: all(e, 'author').map(a => text(a, 'name')).filter(Boolean), language: text(e, 'language'), year: (text(e, 'issued') || '').slice(0, 4),
+      subjects: all(e, 'category').map(c => c.getAttribute('label') || c.getAttribute('term') || ''),
+      description: (text(e, 'summary') || text(e, 'content')).replace(/<[^>]*>/g, ''), cover: links.find(l => /image/.test(l.rel))?.href || '' }));
+  }
+  const next = [...feed.children].find(c => c.localName === 'link' && c.getAttribute('rel') === 'next');
+  if (next) out.links.unshift(absolute(next.getAttribute('href'), base));
+  return out;
+}
+
+// An ordinary web page: its book files, and the pages it leads to.
+function readHTML(doc, base, site) {
+  const out = { books: [], links: [], locked: 0 };
+  const anchors = [...doc.querySelectorAll('a[href]')].map(a => ({ a, href: absolute(a.getAttribute('href'), base) })).filter(x => x.href);
+  const licence = [...doc.querySelectorAll('[rel~=license][href], a[href*="creativecommons.org/"]')].map(x => x.getAttribute('href')).find(h => FREE.test(h));
+  const meta = name => doc.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.content?.trim() || '';
+  const heading = doc.querySelector('h1')?.textContent.trim() || meta('og:title') || doc.title.trim();
+  const files = anchors.filter(x => kind(x.href, x.a.type));
+  // The same book in two formats is one book.
+  const names = new Map();
+  for (const f of files) {
+    const stem = decodeURIComponent(f.href.split('?')[0].split('/').pop()).replace(/\.(epub|pdf)$/i, '');
+    if (!names.has(stem) || kind(f.href, f.a.type) === 'epub') names.set(stem, f);
+  }
+  if (!licence) out.locked += names.size;
+  else for (const [stem, f] of names) {
+    const label = f.a.textContent.trim();
+    const title = names.size === 1 && heading ? heading : label.length > 3 && !/^(download|read|epub|pdf)\b/i.test(label) ? label : stem.replace(/[-_+]+/g, ' ').trim();
+    out.books.push(webBook(site, { url: f.href, ext: kind(f.href, f.a.type), rights: licenceOf(licence), title: title.slice(0, 200),
+      authors: [meta('author') || meta('book:author')].filter(x => x && !/^https?:/.test(x)), language: doc.documentElement.lang || '',
+      cover: names.size === 1 ? absolute(meta('og:image'), base) : '' }));
+  }
+  const catalog = doc.querySelector('link[type*="opds"]')?.getAttribute('href');
+  const host = new URL(base).host;
+  const inside = anchors.map(x => x.href).filter(h => new URL(h).host === host && !kind(h) && !/\.(jpe?g|png|gif|svg|zip|mp3|mp4|css|js)(\?|$)|log-?in|sign-?(in|up)|register|cart|checkout|account/i.test(h));
+  // Pages that sound like books are read first.
+  inside.sort((a, b) => /book|ebook|novel|stor|comic|read|title|librar|download/i.test(b) - /book|ebook|novel|stor|comic|read|title|librar|download/i.test(a));
+  out.links = [...(catalog ? [absolute(catalog, base)] : []), ...inside];
+  return out;
+}
+
+// The paths a site asks programs to stay out of.
+const banned = robots => {
+  const out = [];
+  let ours = false;
+  for (const line of String(robots).split('\n')) {
+    const [, key, value = ''] = /^\s*([\w-]+)\s*:\s*([^#\r]*)/.exec(line) || [];
+    if (/^user-agent$/i.test(key)) ours = value.trim() === '*';
+    else if (ours && /^disallow$/i.test(key) && value.trim()) out.push(value.trim().split('*')[0]);
+  }
+  return out;
+};
+
+async function crawlSite(start, want, tell) {
+  const get = url => call(id => Admin.page(id, url));
+  const first = absolute(start, start), site = new URL(first).host.replace(/^www\./, ''), host = new URL(first).host;
+  let no = [];
+  try { no = banned((await get(new URL('/robots.txt', first).href)).text); } catch { /* none given */ }
+  const queue = [first], done = new Set(), books = new Map();
+  let locked = 0, read = 0;
+  while (queue.length && read < PAGES && books.size < want) {
+    const url = queue.shift();
+    const at = new URL(url);
+    if (done.has(url) || no.some(p => (at.pathname + at.search).startsWith(p))) continue;
+    done.add(url);
+    let page;
+    // Sites are read gently, one page at a time.
+    if (read) await new Promise(r => setTimeout(r, 400));
+    try { page = await get(url); } catch (e) { if (!read) throw e; continue; }
+    read++;
+    const xml = /^\s*(<\?xml[^>]*>\s*)?(<\?[^>]*>\s*)*<feed[\s>]/.test(page.text);
+    const doc = new DOMParser().parseFromString(page.text, xml ? 'application/xml' : 'text/html');
+    const found = (xml ? readCatalog : readHTML)(doc, page.url || url, site);
+    locked += found.locked;
+    // Study material stays out here too.
+    for (const b of found.books) if (b.title && isReading({ title: b.title, subjects: [...b.subjects, 'fiction'] })) books.set(b.url, b);
+    const links = found.links.filter(l => l && !done.has(l) && (xml || new URL(l).host === host));
+    // A site's own book catalog is the quickest way through it.
+    if (!xml && /opds/i.test(page.text) && links[0]) queue.unshift(links.shift());
+    xml ? queue.unshift(...links) : queue.push(...links);
+    tell?.(`Reading the website: ${read} pages, ${books.size} books found`);
+  }
+  return { books: [...books.values()], locked, read };
+}

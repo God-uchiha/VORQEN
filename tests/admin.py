@@ -19,6 +19,7 @@ const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : 
 window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   fetch(id, url, ext) { (window.__fetched ||= []).push(url); setTimeout(() => onApi(id, 200, JSON.stringify({ id: 'f'.repeat(63) + __fetched.length, name: 'book', ext, size: 900 })), 5) },
+  page(id, url) { const p = (window.__pages || {})[url]; setTimeout(() => onApi(id, p ? 200 : 0, p ? JSON.stringify({ url, text: p }) : 'The website answered with error 404'), 5) },
   catalog(id, name) { onProgress(id, 50); setTimeout(() => onApi(id, 200, ''), 20) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
   api(id, method, path, body) {
@@ -151,8 +152,6 @@ with sync_playwright() as p:
     info = page.evaluate("[__releases.map(r => r.tag_name + ':' + r.assets.length).join(), __shelf.books.map(b => b.url.split('/').at(-2)).join()]")
     check("a full release starts the next one " + str(info), page.evaluate("__releases.length") > before and "shelf-2" in info[1])
     page.evaluate("SLOTS = 1000; drafts = []; tab = 'web'; shelf = [{ id: 'vq-1', sha256: 'a'.repeat(64), title: 'The Night Poems: a collection', authors: ['Mara Vale'], language: 'eng', categories: ['Poetry'], ext: 'epub' }]; window.__shelf = null; render()")
-    page.fill("input[type=search]", "https://evil.example/books"); page.click("text=Find books")
-    check("other websites are refused", page.is_visible("text=I can only take books from"))
     page.fill("input[type=search]", "https://www.gutenberg.org/"); page.click("text=Find books"); page.wait_for_selector(".found")
     titles = page.locator(".found b").all_inner_texts()
     check("a link shows 20 books not yet in the app " + str(titles[:2]), len(titles) == 20 and "Night Poems" not in titles and "The Art of War" in titles[:2])
@@ -187,5 +186,23 @@ with sync_playwright() as p:
     one = page.locator(".found b").all_inner_texts(); page.click("text=Shuffle"); two = page.locator(".found b").all_inner_texts()
     check("shuffle brings books not shown before", len(one) == 10 and len(two) == 10 and not set(one) & set(two))
     check("other spellings and editions count as the same book", page.evaluate("sameBook({ title: 'The Art of War', authors: ['Sun Tzu'] }, { title: 'The Art of War', authors: ['Sunzi'] }) && sameBook({ title: 'Sun Tzu on the Art of War', authors: ['Sunzi'] }, { title: 'The Art of War', authors: ['Sun Tzu'] }) && !sameBook({ title: 'The Art of War', authors: ['Machiavelli'] }, { title: 'The Art of War', authors: ['Sun Tzu'] }) && writers('Sunzi, active 6th century B.C.; Giles, Lionel [Translator]').join() === 'Sunzi'"))
+    page.evaluate("""window.__pages = {
+      'https://books.example/': '<html lang="en"><a href="/book/moon">The Moon Book</a><a href="/private/x">x</a><a href="/shop">shop</a></html>',
+      'https://books.example/robots.txt': 'User-agent: *\\nDisallow: /private',
+      'https://books.example/private/x': '<a rel="license" href="https://creativecommons.org/licenses/by/4.0/">c</a><a href="/hidden.epub">Hidden novel</a>',
+      'https://books.example/book/moon': '<h1>The Moon Garden</h1><a rel="license" href="https://creativecommons.org/licenses/by/4.0/">CC</a><a href="/f/moon.pdf">PDF</a><a href="/f/moon.epub">EPUB</a>',
+      'https://books.example/shop': '<h1>Paid</h1><a href="/f/bestseller.epub">Bestseller</a>',
+      'https://opds.example/all': '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/terms/"><entry><title>River Comic</title><author><name>A B</name></author><rights>Public domain</rights><link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip" href="/r.epub"/></entry><entry><title>Closed Novel</title><link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/c.epub"/></entry></feed>'
+    }; shelf = []; drafts = []; window.__shelf = null; window.__fetched = []; tab = 'web'; web_.size = 1000; render()""")
+    page.fill("input[type=search]", "books.example/"); page.click("text=Find books"); page.wait_for_selector(".found", timeout=20000)
+    got = page.locator(".found b").all_inner_texts()
+    check("any website is read for books marked free " + str(got), got == ["The Moon Garden"])
+    check("robots rules are obeyed", "Hidden novel" not in got)
+    page.fill("input[type=search]", "https://opds.example/all"); page.click("text=Find books"); page.wait_for_timeout(2000)
+    check("a book catalog is read; unmarked books are left out", page.locator(".found b").all_inner_texts() == ["River Comic"])
+    page.click(".found"); page.click("text=Publish to app (1)"); page.wait_for_timeout(5000)
+    check("a website book is copied and published", page.evaluate("__fetched[0] === 'https://opds.example/r.epub' && __shelf.books[0].url.includes('github')"))
+    page.evaluate("tab = 'web'; render()")
+    check("up to 1000 books can be shown", page.locator("select[aria-label='Show at a time'] option").count() == 8)
     check("no page errors " + "; ".join(errors), not errors)
 sys.exit(1 if failed else 0)

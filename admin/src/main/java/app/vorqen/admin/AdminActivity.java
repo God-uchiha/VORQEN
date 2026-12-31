@@ -231,7 +231,52 @@ public class AdminActivity extends Activity {
             }).start();
         }
 
-        /** Downloads a book from one of the two open libraries. No key is sent. */
+        /** Reads one web page or book list as text. No key or cookie is sent. */
+        @JavascriptInterface public void page(int id, String address) {
+            new Thread(() -> {
+                try {
+                    URL url = new URL(address);
+                    for (int hop = 0; hop < 6; hop++) {
+                        if (!outside(url.getHost())) throw new IOException("Not an internet address");
+                        if (!url.getProtocol().equals("https")) url = new URL("https", url.getHost(), url.getFile());
+                        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+                        c.setInstanceFollowRedirects(false);
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(30000);
+                        c.setRequestProperty("User-Agent", "VORQEN-Admin");
+                        int status = c.getResponseCode();
+                        if (status >= 300 && status < 400) { url = new URL(url, c.getHeaderField("Location")); c.disconnect(); continue; }
+                        if (status != 200) throw new IOException("The website answered with error " + status);
+                        String type = String.valueOf(c.getContentType()).toLowerCase(java.util.Locale.ROOT);
+                        if (!type.matches("(text/|application/(atom\\+xml|xml|xhtml)).*")) throw new IOException("That is not a web page");
+                        ByteArrayOutputStream o = new ByteArrayOutputStream();
+                        try (InputStream in = c.getInputStream()) {
+                            byte[] buf = new byte[65536];
+                            for (int n; (n = in.read(buf)) > 0; ) {
+                                o.write(buf, 0, n);
+                                if (o.size() > 4_000_000) break;
+                            }
+                        }
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("charset=\"?([\\w-]+)").matcher(type);
+                        String text = o.toString(m.find() ? m.group(1) : "UTF-8");
+                        reply(id, 200, new JSONObject().put("url", url.toString()).put("text", text).toString());
+                        return;
+                    }
+                    throw new IOException("Too many redirects");
+                } catch (Exception e) {
+                    reply(id, 0, String.valueOf(e.getMessage()));
+                }
+            }).start();
+        }
+
+        /** Only public websites: never the phone itself or the home network. */
+        private boolean outside(String host) throws IOException {
+            for (java.net.InetAddress a : java.net.InetAddress.getAllByName(host))
+                if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) return false;
+            return true;
+        }
+
+        /** Downloads a book file from a website. No key is sent. */
         @JavascriptInterface public void fetch(int id, String address, String ext) {
             new Thread(() -> {
                 try {
@@ -240,8 +285,7 @@ public class AdminActivity extends Activity {
                     HttpURLConnection c = null;
                     for (int hop = 0; hop < 6; hop++) {
                         String host = url.getHost();
-                        boolean library = host.equals("gutenberg.org") || host.equals("www.gutenberg.org") || host.equals("archive.org") || host.endsWith(".archive.org");
-                        if (!library) throw new IOException("Not an allowed library");
+                        if (!outside(host)) throw new IOException("Not an internet address");
                         if (!url.getProtocol().equals("https")) url = new URL("https", host, url.getFile());
                         c = (HttpURLConnection) url.openConnection();
                         c.setInstanceFollowRedirects(false); // every step is checked

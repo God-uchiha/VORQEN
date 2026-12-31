@@ -36,7 +36,7 @@ function readLink(text) {
     const q = words(u.searchParams.get('query'));
     return { site: 'ia', query: q };
   }
-  return { error: 'I can only take books from gutenberg.org and archive.org, where it can be checked that they are free to share. For other books, use Add books with a file you may publish.' };
+  return { site: 'web', url: u.href.replace(/^http:/, 'https:') };
 }
 
 async function webJSON(url) {
@@ -96,7 +96,7 @@ function page() {
   const out = [];
   let i = web_.start;
   for (; i < web_.list.length && out.length < web_.size; i++) {
-    const b = web_.site !== 'ia' ? fromRow(web_.list[i]) : web_.list[i];
+    const b = web_.site === 'gut' ? fromRow(web_.list[i]) : web_.list[i];
     // Another edition of a book already on this page is a repeat too.
     if (!added(b) && !out.some(x => sameBook(x, b))) out.push(b);
   }
@@ -108,12 +108,12 @@ const fromIA = d => ({ key: 'ia-' + d.identifier, ia: d.identifier, title: Strin
 async function iaPage(link, page) {
   const old = `NOT subject:(textbook OR periodicals OR magazine OR catalogs OR dictionaries) AND mediatype:texts AND date:[1000-01-01 TO ${PD_UNTIL}-12-31] AND (format:EPUB OR format:"Text PDF") AND NOT access-restricted-item:true`;
   const search = async what => {
-    const p = new URLSearchParams({ q: `${old} AND ${what}`, rows: 30, page, output: 'json', 'sort[]': 'downloads desc' });
+    const p = new URLSearchParams({ q: `${old} AND ${what}`, rows: 100, page, output: 'json', 'sort[]': 'downloads desc' });
     ['identifier', 'title', 'creator', 'date', 'language', 'subject'].forEach(f => p.append('fl[]', f));
     const d = await webJSON('https://archive.org/advancedsearch.php?' + p);
     return { list: d.response.docs.map(fromIA)
       // The Archive has no literature classes, so only study words are filtered out.
-      .filter(b => isReading({ title: b.title, subjects: [...b.subjects.flatMap(x => String(x).split(';')), 'fiction'] })), more: page * 30 < d.response.numFound, found: d.response.numFound };
+      .filter(b => isReading({ title: b.title, subjects: [...b.subjects.flatMap(x => String(x).split(';')), 'fiction'] })), more: page * 100 < d.response.numFound, found: d.response.numFound };
   };
   if (!link.item) {
     const terms = link.query || link.words || '';
@@ -134,13 +134,19 @@ async function findBooks(more) {
   if (link.error) return render();
   web_.loading = true; render();
   try {
-    if (link.site !== 'ia') {
+    if (link.site === 'gut') {
       await loadCatalog();
       web_.list = matching(link);
+    } else if (link.site === 'web') {
+      const found = await crawlSite(link.url, web_.size + shelf.length, text => { const e = $('#web-load'); if (e) e.textContent = text; });
+      web_.list = unseenFirst(found.books);
+      if (!found.books.length) web_.note = found.locked
+        ? `This website has ${found.locked} book files, but it does not say they are free to share, so they were left out. If you have permission, download them and use Add books.`
+        : `No free book files found on this website (${found.read} pages read). Some sites hide their files behind a login or buttons.`;
     } else {
       let from = more ? web_.next : 1;
       // Look a few pages further while everything found has been shown before.
-      for (let tries = 0; from && tries < 4; tries++) {
+      for (let tries = 0; from && tries < 4 + Math.ceil(web_.size / 50); tries++) {
         const d = await iaPage(link, from);
         const have = new Set(web_.list.map(x => x.key));
         const got = d.list.filter(x => !have.has(x.key));
@@ -149,12 +155,12 @@ async function findBooks(more) {
       }
       if (!more) web_.list = unseenFirst(web_.list);
     }
-    if (!web_.list.length) web_.note = link.site === 'ia' ? `No free books from ${PD_UNTIL} or earlier found there.` : 'No story book matches. Study books and magazines are left out. Try other words or another language.';
+    if (!web_.list.length && !web_.note) web_.note = link.site === 'ia' ? `No free books from ${PD_UNTIL} or earlier found there.` : 'No story book matches. Study books and magazines are left out. Try other words or another language.';
   } catch (e) { web_.note = (e.name === 'TimeoutError' ? 'The library took too long to answer.' : e.message || 'No connection') + ' Try again.'; }
   web_.loading = false; render();
 }
 async function shuffleBooks() {
-  if (web_.site === 'ia') {
+  if (web_.site !== 'gut') {
     const { end } = page();
     if (end >= web_.list.length && web_.next) await findBooks(true);
     web_.start = end >= web_.list.length ? 0 : end;
@@ -206,7 +212,8 @@ async function takeBooks(now) {
   const ticked = [...web_.picked.values()].filter(b => !inApp(b));
   if (!ticked.length || busy) return;
   web_.picked.clear();
-  const linked = ticked.filter(b => !b.ia), books = ticked.filter(b => b.ia);
+  // Archive and website books are files, so they are copied; Gutenberg books are linked.
+  const linked = ticked.filter(b => !b.ia && !b.web), books = ticked.filter(b => b.ia || b.web);
   if (linked.length && !now) {
     drafts.push(...linked.map(waitingLink)); save();
     if (!books.length) { tab = 'add'; toast(`${linked.length} added to Waiting`); return render(); }
@@ -241,7 +248,7 @@ async function takeBooks(now) {
 }
 
 function webScreen() {
-  const box = h('input', { type: 'search', placeholder: 'Paste a link, or type a book or topic', value: web_.text, oninput: e => { web_.text = e.target.value; } });
+  const box = h('input', { type: 'search', placeholder: 'Paste any website, or type a book or topic', value: web_.text, oninput: e => { web_.text = e.target.value; } });
   const { out } = page();
   remember(out.map(b => b.key));
   const publish_ = h('button', { class: 'primary wide', onclick: () => takeBooks(true) }), wait_ = h('button', { class: 'wide', onclick: () => takeBooks(false) });
@@ -255,10 +262,10 @@ function webScreen() {
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
   return [h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
       choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['ia', 'Internet Archive (old books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
-      h('div', { class: 'two' }, choose('Show at a time', web_.size, [[10, '10 books'], [20, '20 books'], [50, '50 books'], [100, '100 books']], v => { web_.size = +v; render(); }),
+      h('div', { class: 'two' }, choose('Show at a time', web_.size, [10, 20, 50, 100, 200, 400, 800, 1000].map(n => [n, n + ' books']), v => { web_.size = +v; if (web_.site === 'web') findBooks(); else if (web_.site === 'ia' && web_.next) findBooks(true); else render(); }),
         choose('Language', web_.lang, [['en', 'English'], ['hi', 'Hindi'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['', 'Any']], v => { web_.lang = v; if (web_.list.length) findBooks(); })),
       h('button', { class: 'primary wide', disabled: web_.loading }, web_.loading ? 'Looking…' : 'Find books')),
-    web_.loading ? h('p', { class: 'muted', id: 'web-load' }, web_.site !== 'ia' && !catalogs.gut ? 'Getting the book list (first time only takes longest)…' : 'Looking…') : null,
+    web_.loading ? h('p', { class: 'muted', id: 'web-load' }, web_.site === 'gut' && !catalogs.gut ? 'Getting the book list (first time only takes longest)…' : 'Looking…') : null,
     !web_.list.length ? h('p', { class: 'muted' }, 'Pick a library and tap Find books. Only reading books are listed, and books you have added never come back.') : null,
     web_.note ? h('p', { class: 'bad' }, web_.note) : null,
     web_.list.length && !web_.loading ? [h('div', { class: 'two' },

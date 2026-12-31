@@ -8,7 +8,7 @@ const STUDY = new RegExp([
   'proceedings', 'transactions of', 'bulletin', '\\breports?\\b', '\\bjournal of\\b', 'magazine', 'periodical', 'newsletter', 'newspaper', 'gazette', 'quarterly', 'charivari', 'notes and queries',
   'dictionar', 'encyclop', 'catalog', 'bibliograph', '\\bindex\\b', 'statistics', 'history and criticism', 'sermons', 'commentar', 'vol(ume|\\.)? *[\\divxl]+,? *no\\.? *\\d',
 ].join('|'), 'i');
-const STORY = /fiction|\bstor(y|ies)\b|\btales?\b|poetry|\bpoems?\b|\bverses?\b|drama\b|\bplays\b|fairy|folklore|mythology|legends|biograph|memoirs|diaries|adventure|voyages|description and travel|conduct of life|success\b|wit and humor|essays|philosophy|\bnovels?\b|romance|mystery|fantasy|children/i;
+const STORY = /fiction|\bstor(y|ies)\b|\btales?\b|poetry|\bpoems?\b|\bverses?\b|drama\b|\bplays\b|fairy|folklore|mythology|legends|biograph|memoirs|diaries|adventure|voyages|description and travel|conduct of life|success\b|wit and humor|essays|philosophy|\bnovels?\b|romance|mystery|fantasy|children|comic|cartoon|humou?r/i;
 // Library of Congress classes for literature.
 const LITERATURE = /\b(PA|PG|PH|PJ|PK|PL|PM|PQ|PR|PS|PT|PZ)\b/;
 // Encyclopedias, social science, law, politics, education, science, medicine, farming, technology, bibliography.
