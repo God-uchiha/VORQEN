@@ -226,17 +226,21 @@ async function takeBooks(now) {
   if (!books.length) return;
   begin('Downloading…');
   const added = [], failed = [];
+  let last = 0;
   for (const [i, b] of books.entries()) {
     if (stopping) break;
     const text = `Downloading ${i + 1} of ${books.length}: ${b.title}`;
     note(text, Math.round(i * 100 / books.length));
     try {
       // Libraries block apps that hurry, so there is a pause between books.
-      if (i) await new Promise(r => setTimeout(r, 2000));
+      // Counted from the last start, so time already spent downloading is not waited twice.
+      await new Promise(r => setTimeout(r, Math.max(0, last + 2000 - Date.now())));
+      last = Date.now();
       const file = b.ia ? await iaFile(b) : b;
       const got = await call(id => Admin.fetch(id, file.url, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
       if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) { Admin.discard(got.id); continue; }
       const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
+      d.copied = true;
       drafts.push(d); added.push(d); save();
     } catch (e) { failed.push(`${b.title}: ${e.message}`); }
   }

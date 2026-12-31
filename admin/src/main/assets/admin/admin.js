@@ -39,8 +39,26 @@ async function readShelf() {
 }
 // Pictures live in their own files, so the book list stays small however big the shelf gets.
 const stored = new Set();
+// All new pictures go up in one commit: one commit per picture made publishing crawl.
+async function addPictures(pictures) {
+  if (!pictures.size) return;
+  const tree = [];
+  for (const [name, data] of pictures) {
+    const { sha } = await api('POST', '/git/blobs', { content: data, encoding: 'base64' });
+    tree.push({ path: 'covers/' + name, mode: '100644', type: 'blob', sha });
+  }
+  for (let i = 0; ; i++) {
+    const head = (await api('GET', '/git/ref/heads/main')).object.sha;
+    const base = (await api('GET', '/git/commits/' + head)).tree.sha;
+    const made = await api('POST', '/git/trees', { base_tree: base, tree });
+    const commit = await api('POST', '/git/commits', { message: `Shelf: ${tree.length} pictures`, tree: made.sha, parents: [head] });
+    try { await api('PATCH', '/git/refs/heads/main', { sha: commit.sha }); break; }
+    catch (e) { if (i >= 2 || (e.status !== 409 && e.status !== 422)) throw e; } // someone else wrote in between
+  }
+  pictures.forEach((data, name) => stored.add(name));
+}
 async function externalise(books) {
-  const out = [];
+  const out = [], pictures = new Map();
   for (const b of books) {
     const next = { ...b };
     for (const key of ['cover', 'back', 'spine']) {
@@ -49,15 +67,12 @@ async function externalise(books) {
       const print = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)))].slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join('');
       // The name carries the picture's fingerprint, so a changed picture gets a new address.
       const name = `${b.sha256}-${key}-${print}.jpg`;
-      if (!stored.has(name)) {
-        try { await api('PUT', '/contents/covers/' + name, { message: 'Shelf: picture for ' + b.title, branch: 'main', content: data }); }
-        catch (e) { if (e.status !== 422) throw e; } // already there
-        stored.add(name);
-      }
+      if (!stored.has(name)) pictures.set(name, data);
       next[key] = COVERS + name;
     }
     out.push(next);
   }
+  await addPictures(pictures);
   return out;
 }
 async function deletePictures(books) {
@@ -277,7 +292,7 @@ async function send(store, home, name, fileId, size, progress, keep = true) {
 const hex = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const base64 = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
 async function editions(d, store, home, progress) {
-  if (d.ext !== 'pdf' || d.size > 80e6) return [];
+  if (d.ext !== 'pdf' || d.size > 80e6 || d.copied) return [];
   let made;
   try { made = await Convert.make(d, new Uint8Array(await (await fetch('/files/' + d.id)).arrayBuffer()), p => progress(p * 100)); }
   catch { d.warning = 'could not be read'; return []; }

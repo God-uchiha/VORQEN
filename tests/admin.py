@@ -25,6 +25,12 @@ window.Admin = {
   api(id, method, path, body) {
     __log.push(method + ' ' + path); const b = body && JSON.parse(body);
     if (path === '') return send(id, 200, { permissions: { push: true } });
+    if (path === '/git/blobs') { window.__blobs = window.__blobs || []; return send(id, 201, { sha: String(__blobs.push(b.content) - 1) }); }
+    if (path === '/git/ref/heads/main') return send(id, 200, { object: { sha: 'head' } });
+    if (path === '/git/commits/head') return send(id, 200, { tree: { sha: 'base' } });
+    if (path === '/git/trees') { window.__tree = b.tree; return send(id, 201, { sha: 'tree' }); }
+    if (path === '/git/commits') return send(id, 201, { sha: 'new' });
+    if (path === '/git/refs/heads/main') { __tree.forEach(t => __pics[t.path.split('/').pop()] = __blobs[+t.sha]); return send(id, 200, {}); }
     if (path.startsWith('/contents/shelf.json')) {
       if (method === 'GET') return shelf ? send(id, 200, { sha: 's', content: shelf }) : send(id, 404, { message: 'Not Found' });
       shelf = b.content; window.__shelf = JSON.parse(atob(shelf)); return send(id, 200, {});
