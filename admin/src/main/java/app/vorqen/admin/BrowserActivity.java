@@ -1,6 +1,8 @@
 package app.vorqen.admin;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
+import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -29,6 +31,7 @@ public class BrowserActivity extends Activity {
     private ProgressBar progress;
     private Button secret;
     private boolean hidden;
+    private SharedPreferences kept; // sign-ins, saved in the app's private storage
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -61,6 +64,8 @@ public class BrowserActivity extends Activity {
         page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
 
+        kept = getSharedPreferences("browser", MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT >= 26) web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES); // the phone's password manager
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -85,6 +90,7 @@ public class BrowserActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
                 if (!address.hasFocus()) address.setText(url);
             }
+            @Override public void onPageFinished(WebView v, String url) { remember(url); }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView v, int done) {
@@ -93,7 +99,10 @@ public class BrowserActivity extends Activity {
             }
         });
         web.setDownloadListener((url, agent, disposition, type, length) -> download(url, agent, disposition, type));
-        go("https://standardebooks.org/ebooks");
+        String last = kept.getString(" last", "https://standardebooks.org/ebooks");
+        // Closed while private: what that session left behind is cleared first.
+        if (kept.getBoolean(" private", false)) signOutThen(() -> { kept.edit().remove(" private").apply(); restore(); go(last); });
+        else { restore(); go(last); }
     }
 
     private Button button(String text, View.OnClickListener click) {
@@ -122,27 +131,68 @@ public class BrowserActivity extends Activity {
     }
     @Override public void onBackPressed() { back(); }
 
-    /** Private mode starts signed out, and forgets sign-ins, cache and history when it ends. */
+    // ---- staying signed in: many sites drop their sign-in when an app closes, so it is kept here ----
+    private void remember(String url) {
+        Uri u = Uri.parse(url == null ? "" : url);
+        if (hidden || !"https".equals(u.getScheme()) || u.getHost() == null) return;
+        String site = "https://" + u.getHost(), cookies = CookieManager.getInstance().getCookie(site);
+        SharedPreferences.Editor e = kept.edit().putString(" last", url);
+        if (cookies == null) e.remove(site); // signed out on the website
+        else e.putString(site, cookies);
+        e.apply();
+    }
+    private void rememberAll() {
+        for (String key : kept.getAll().keySet()) if (key.startsWith("https://")) {
+            String last = kept.getString(" last", key);
+            remember(key);
+            kept.edit().putString(" last", last).apply();
+        }
+        if (web.getUrl() != null) remember(web.getUrl());
+    }
+    private void restore() {
+        CookieManager jar = CookieManager.getInstance();
+        for (java.util.Map.Entry<String, ?> site : kept.getAll().entrySet()) {
+            if (!site.getKey().startsWith("https://")) continue;
+            String now = "; " + jar.getCookie(site.getKey());
+            for (String pair : String.valueOf(site.getValue()).split(";\\s*")) {
+                int eq = pair.indexOf('=');
+                // A newer value that is already there wins.
+                if (eq > 0 && !now.contains("; " + pair.substring(0, eq + 1)))
+                    jar.setCookie(site.getKey(), pair + "; Max-Age=31536000; Path=/; Secure");
+            }
+        }
+        jar.flush();
+    }
+
+    /** Private mode starts signed out. Ending it forgets that session and brings back the saved sign-ins. */
     private void hide(boolean on) {
+        if (on) rememberAll();
         hidden = on;
         secret.setText(on ? "Private: on" : "Private: off");
-        forget();
-        web.reload();
-    }
-    private void forget() {
-        CookieManager.getInstance().removeAllCookies(null);
-        CookieManager.getInstance().flush();
+        if (Build.VERSION.SDK_INT >= 26) web.setImportantForAutofill(on ? View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_AUTOFILL_YES);
+        kept.edit().putBoolean(" private", on).apply();
         web.clearCache(true);
         web.clearHistory();
         web.clearFormData();
+        signOutThen(() -> {
+            if (!on) restore();
+            web.reload();
+        });
+    }
+    private void signOutThen(Runnable next) {
+        CookieManager.getInstance().removeAllCookies(done -> next.run());
     }
 
     @Override protected void onPause() {
         super.onPause();
+        if (!hidden) rememberAll();
         CookieManager.getInstance().flush();
     }
     @Override protected void onDestroy() {
-        if (hidden) forget();
+        if (hidden) {
+            web.clearCache(true);
+            signOutThen(() -> { restore(); kept.edit().remove(" private").apply(); });
+        }
         web.destroy();
         super.onDestroy();
     }
