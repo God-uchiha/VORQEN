@@ -68,6 +68,9 @@ public class BrowserActivity extends Activity {
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.addView(strip);
         tabRow.addView(scroll, new LinearLayout.LayoutParams(0, -2, 1));
+        Button done = button("✓ Back to app", v -> finish());
+        done.setTextColor(Color.rgb(224, 178, 96));
+        tabRow.addView(done);
         tabRow.addView(button("＋", v -> open(HOME)));
         tabRow.addView(button("✕", v -> close()));
 
@@ -91,14 +94,15 @@ public class BrowserActivity extends Activity {
         int at = kept.getInt(" tab", 0);
         Runnable start = () -> {
             restore();
+            String book = getIntent().getStringExtra("book");
+            if (book != null) { // one tab for this one book: old tabs are left as they were
+                open(book);
+                say("If asked, verify you are human. Then tap the Compatible EPUB download.");
+                return;
+            }
             if (open.isEmpty()) open(last);
             else for (String url : open.split("\n")) open(url);
             if (at >= 0 && at < tabs.size()) show(tabs.get(at));
-            String book = getIntent().getStringExtra("book");
-            if (book != null) {
-                web.loadUrl(book);
-                say("If asked, verify you are human. Then tap the Compatible EPUB download.");
-            }
         };
         // Closed while private: what that session left behind is cleared first.
         if (kept.getBoolean(" private", false)) {
@@ -232,6 +236,7 @@ public class BrowserActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
                 if (v == web && !address.hasFocus()) address.setText(url);
             }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { finish(); return true; }
             @Override public void onPageFinished(WebView v, String url) {
                 remember(url);
                 titles();
@@ -386,7 +391,7 @@ public class BrowserActivity extends Activity {
         });
     }
     private void saveTabs() {
-        if (hidden) return;
+        if (hidden || getIntent().hasExtra("book")) return;
         StringBuilder urls = new StringBuilder();
         for (WebView w : tabs) if (w.getUrl() != null && w.getUrl().startsWith("https://")) urls.append(w.getUrl()).append('\n');
         kept.edit().putString(" tabs", urls.toString().trim()).putInt(" tab", tabs.indexOf(web)).apply();

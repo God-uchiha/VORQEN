@@ -64,8 +64,37 @@ public class AdminActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 return !HOST.equals(r.getUrl().getHost());
             }
+            // The phone may close the page to free memory: start it again instead of crashing.
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
         });
         web.loadUrl("https://" + HOST + "/admin/index.html");
+        reportCrash();
+    }
+
+    /** If the app stopped last time, shows why, so the reason can be passed on. Nothing is sent anywhere. */
+    private void reportCrash() {
+        File note = new File(getFilesDir(), "crash.txt");
+        Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
+        if (!(before instanceof CrashNote)) Thread.setDefaultUncaughtExceptionHandler(new CrashNote(note, before));
+        if (!note.isFile()) return;
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(note), StandardCharsets.UTF_8))) {
+            StringBuilder text = new StringBuilder();
+            for (String line; (line = in.readLine()) != null && text.length() < 900; ) text.append(line).append('\n');
+            new android.app.AlertDialog.Builder(this).setTitle("The app stopped last time").setMessage(text)
+                    .setPositiveButton("Close", null).show();
+        } catch (IOException ignored) { /* nothing to show */ }
+        note.delete();
+    }
+
+    private static final class CrashNote implements Thread.UncaughtExceptionHandler {
+        private final File note;
+        private final Thread.UncaughtExceptionHandler next;
+        CrashNote(File note, Thread.UncaughtExceptionHandler next) { this.note = note; this.next = next; }
+        @Override public void uncaughtException(Thread thread, Throwable error) {
+            try (PrintWriter out = new PrintWriter(note, "UTF-8")) { error.printStackTrace(out); }
+            catch (Exception ignored) { /* the crash itself matters more */ }
+            if (next != null) next.uncaughtException(thread, error);
+        }
     }
 
     /** While books are being added the work carries on behind other apps. */
@@ -73,15 +102,21 @@ public class AdminActivity extends Activity {
         Intent service = new Intent(this, KeepService.class);
         // The page must not be treated as idle just because it is out of sight.
         web.setRendererPriorityPolicy(on ? WebView.RENDERER_PRIORITY_IMPORTANT : WebView.RENDERER_PRIORITY_BOUND, !on);
-        if (!on) { stopService(service); return; }
+        KeepService.wanted = on;
+        if (!on) {
+            // Stopping a service before it has shown its notice crashes the app, so stopping waits a moment.
+            web.postDelayed(() -> { if (!KeepService.wanted && KeepService.running) stopService(service); }, 5000);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
-        if (!KeepService.running) try { startForegroundService(service); }
+        try { startForegroundService(service); }
         catch (RuntimeException ignored) { /* not allowed right now: the work still runs while the app is open */ }
     }
 
     @Override protected void onDestroy() {
-        stopService(new Intent(this, KeepService.class));
+        KeepService.wanted = false;
+        if (KeepService.running) stopService(new Intent(this, KeepService.class));
         super.onDestroy();
     }
 

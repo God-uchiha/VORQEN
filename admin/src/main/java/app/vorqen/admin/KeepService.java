@@ -13,7 +13,7 @@ import android.os.PowerManager;
 
 /** Keeps the app and the processor awake while books are being added, so the owner can use other apps. */
 public class KeepService extends Service {
-    static volatile boolean running;
+    static volatile boolean running, wanted;
     private PowerManager.WakeLock lock;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -34,6 +34,7 @@ public class KeepService extends Service {
             lock.acquire(6 * 60 * 60 * 1000L);
         }
         running = true;
+        if (!wanted) stopSelf(); // the work ended while the service was still starting
         return START_NOT_STICKY;
     }
 
