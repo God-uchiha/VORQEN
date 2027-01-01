@@ -23,7 +23,7 @@ import java.util.Locale;
 
 /**
  * A plain browser for signing in to book sites and downloading from them. Pages get no bridge to the app,
- * so no website can reach the GitHub key. Downloaded books are left in "inbox" for Waiting.
+ * so no website can reach the GitHub key. Downloads are listed under ⋮; the chosen ones move to "inbox" for Waiting.
  */
 public class BrowserActivity extends Activity {
     private static final String[] ADS = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
@@ -111,12 +111,13 @@ public class BrowserActivity extends Activity {
             {"Internet Archive books", "https://archive.org/details/texts"}};
     private void menu(View at) {
         PopupMenu m = new PopupMenu(this, at);
-        for (String item : new String[]{"📥 Go to Waiting", "📚 Free book sites", "⭐ Save this page", "🔖 Saved pages",
+        for (String item : new String[]{"⬇ Downloads (" + downloaded().size() + ")", "📥 Go to Waiting", "📚 Free book sites", "⭐ Save this page", "🔖 Saved pages",
                 web.getSettings().getUserAgentString().contains("Mobile") ? "🖥 Desktop site" : "📱 Mobile site", "🔗 Copy link", "🚪 Sign out of all sites"})
             m.getMenu().add(item);
         m.setOnMenuItemClickListener(picked -> {
             String what = picked.getTitle().toString();
-            if (what.startsWith("📥")) finish();
+            if (what.startsWith("⬇")) downloads();
+            else if (what.startsWith("📥")) finish();
             else if (what.startsWith("📚")) choose("Free book sites", SITES);
             else if (what.startsWith("⭐")) keepPage();
             else if (what.startsWith("🔖")) saved();
@@ -137,6 +138,45 @@ public class BrowserActivity extends Activity {
             return true;
         });
         m.show();
+    }
+    // Each download sits in its own folder, so the book keeps its own name. Newest first.
+    private java.util.List<File> downloaded() {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File[] folders = new File(getFilesDir(), "downloads").listFiles(File::isDirectory);
+        if (folders == null) return out;
+        java.util.Arrays.sort(folders, (a, b) -> b.getName().compareTo(a.getName()));
+        for (File folder : folders) {
+            File[] files = folder.listFiles();
+            if (files != null) for (File f : files) out.add(f);
+        }
+        return out;
+    }
+    /** Tick books, then send them to Waiting or delete them. */
+    private void downloads() {
+        java.util.List<File> books = downloaded();
+        if (books.isEmpty()) { say("No downloads yet"); return; }
+        String[] names = new String[books.size()];
+        boolean[] ticked = new boolean[names.length];
+        for (int i = 0; i < names.length; i++)
+            names[i] = books.get(i).getName() + String.format(Locale.ROOT, "  (%.1f MB)", books.get(i).length() / 1e6);
+        new AlertDialog.Builder(this).setTitle("Tick the books you want")
+                .setMultiChoiceItems(names, ticked, (d, i, on) -> ticked[i] = on)
+                .setPositiveButton("Add to Waiting", (d, w) -> {
+                    int moved = 0;
+                    File inbox = new File(getFilesDir(), "inbox");
+                    inbox.mkdirs();
+                    for (int i = 0; i < ticked.length; i++) {
+                        File folder = books.get(i).getParentFile();
+                        if (ticked[i] && folder.renameTo(new File(inbox, folder.getName()))) moved++;
+                    }
+                    if (moved == 0) say("Tick at least one book");
+                    else finish(); // Waiting opens with them
+                })
+                .setNeutralButton("Delete", (d, w) -> {
+                    for (int i = 0; i < ticked.length; i++)
+                        if (ticked[i]) { File folder = books.get(i).getParentFile(); books.get(i).delete(); folder.delete(); }
+                })
+                .setNegativeButton("Close", null).show();
     }
     private void choose(String title, String[][] pages) {
         String[] names = new String[pages.length];
@@ -374,11 +414,11 @@ public class BrowserActivity extends Activity {
         if (ext == null || !address.startsWith("https://")) { say("Only EPUB and PDF books can be downloaded here"); return; }
         String stem = guess.replaceAll("\\.[A-Za-z0-9]{1,5}$", "").replaceAll("[\\\\/:*?\"<>|]", " ").trim();
         String name = (stem.length() > 120 ? stem.substring(0, 120) : stem) + "." + ext;
-        File inbox = new File(getFilesDir(), "inbox");
-        inbox.mkdirs();
+        File store = new File(getFilesDir(), "downloads");
+        store.mkdirs();
         say("Downloading " + name);
         new Thread(() -> {
-            File part = new File(inbox, System.currentTimeMillis() + ".part");
+            File part = new File(store, System.currentTimeMillis() + ".part");
             try {
                 URL url = new URL(address);
                 for (int hop = 0; ; hop++) {
@@ -404,14 +444,9 @@ public class BrowserActivity extends Activity {
                     break;
                 }
                 // One folder per download, so the book keeps its own name.
-                File folder = new File(inbox, part.getName().replace(".part", ""));
+                File folder = new File(store, part.getName().replace(".part", ""));
                 if (!folder.mkdirs() || !part.renameTo(new File(folder, name))) throw new IOException("Could not save the book");
-                // Offer to go straight to the book.
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) say(name + " saved to Waiting");
-                    else new AlertDialog.Builder(this).setTitle("Downloaded").setMessage(name)
-                            .setPositiveButton("Go to Waiting", (d, w) -> finish()).setNegativeButton("Keep browsing", null).show();
-                });
+                say(name + " saved. Open ⋮ then Downloads to add it to Waiting");
             } catch (Exception e) {
                 part.delete();
                 say("Download failed: " + e.getMessage());
