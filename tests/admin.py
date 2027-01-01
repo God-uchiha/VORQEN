@@ -19,7 +19,7 @@ const send = (id, s, d) => setTimeout(() => onApi(id, s, d === undefined ? '' : 
 window.Admin = {
   signedIn: () => token, signIn: () => { token = true; return 'ok' }, signOut: () => { token = false }, discard() {}, put(id, data) { (window.__put ||= {})[id] = data; return true }, pickImage() { setTimeout(() => onImage('data:image/jpeg;base64,AA=='), 5) },
   fetch(id, url, ext) { (window.__fetched ||= []).push(url); setTimeout(() => onApi(id, 200, JSON.stringify({ id: 'f'.repeat(63) + __fetched.length, name: 'book', ext, size: 900 })), 5) },
-  page(id, url) { const p = (window.__pages || {})[url]; setTimeout(() => onApi(id, p ? 200 : 0, p ? JSON.stringify({ url, text: p }) : 'The website answered with error 404'), 5) },
+  page(id, url) { const p = (window.__pages || {})[url]; window.__asked = (window.__asked || []).concat(url); setTimeout(() => onApi(id, p && p !== 429 ? 200 : 0, p && p !== 429 ? JSON.stringify({ url, text: p }) : 'The website answered with error ' + (p || 404)), 5) },
   browser() { window.__browsed = true }, collect() { window.__collected = true },
   catalog(id, name) { onProgress(id, 50); setTimeout(() => onApi(id, 200, ''), 20) },
   pick() { setTimeout(() => onPicked([{ id: '%s', name: 'night.epub', ext: 'epub', size: 900 }]), 5) },
@@ -211,6 +211,16 @@ with sync_playwright() as p:
     check("a website book is copied and published", page.evaluate("__fetched[0] === 'https://opds.example/r.epub' && __shelf.books[0].url.includes('github')"))
     page.evaluate("tab = 'web'; render()")
     check("up to 1000 books can be shown", page.locator("select[aria-label='Show at a time'] option").count() == 8)
+    page.evaluate("""const lic = '<a rel="license" href="https://creativecommons.org/publicdomain/zero/1.0/">c</a>';
+      __pages['https://slow.example/'] = '<a href="/book/a">a</a><a href="/book/b">b</a><a href="/book/c">c</a>';
+      __pages['https://slow.example/book/a'] = '<h1>Lantern Tale</h1>' + lic + '<a href="/f/a.epub">EPUB</a><a href="/f/a.kepub.epub">Kobo</a><a href="/f/a_advanced.epub">Advanced</a>';
+      __pages['https://slow.example/book/b'] = 429;
+      __pages['https://slow.example/book/c'] = '<h1>Never Asked</h1>' + lic + '<a href="/f/c.epub">EPUB</a>';
+      __asked = []; tab = 'web'; web_.size = 20; render()""")
+    page.fill("input[type=search]", "https://slow.example/"); page.click("text=Find books"); page.wait_for_selector(".found", timeout=20000)
+    check("on error 429 it stops and shows what it has", page.locator(".found b").all_inner_texts() == ["Lantern Tale"] and page.locator("text=asked me to slow down").count() == 1 and not page.evaluate("__asked.includes('https://slow.example/book/c')"))
+    asked = page.evaluate("__asked.length"); page.click("text=Find books"); page.wait_for_timeout(500)
+    check("a resting site is not asked again", page.evaluate("__asked.length") == asked and page.locator(".found").count() == 1)
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)

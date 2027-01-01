@@ -26,7 +26,14 @@ public class BrowserActivity extends Activity {
     private static final String[] ADS = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
             "googletagmanager.com", "adservice.google.com", "adnxs.com", "taboola.com", "outbrain.com", "scorecardresearch.com", "criteo.com",
             "amazon-adsystem.com", "pubmatic.com", "rubiconproject.com", "popads.net", "propellerads.com", "quantserve.com", "hotjar.com"};
-    private WebView web;
+    private static final int MOST_TABS = 8;
+    private static final String HOME = "https://standardebooks.org/ebooks";
+    private WebView web; // the tab being looked at
+    private java.util.List<WebView> tabs = new java.util.ArrayList<>();
+    private java.util.List<WebView> normal; // set aside while private
+    private WebView normalTab;
+    private FrameLayout holder;
+    private LinearLayout strip;
     private EditText address;
     private ProgressBar progress;
     private Button secret;
@@ -35,7 +42,7 @@ public class BrowserActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout page = new LinearLayout(this), bar = new LinearLayout(this);
+        LinearLayout page = new LinearLayout(this), bar = new LinearLayout(this), tabRow = new LinearLayout(this), tools = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setOnApplyWindowInsetsListener((v, i) -> {
             v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(), i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
@@ -52,21 +59,55 @@ public class BrowserActivity extends Activity {
             if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) go(address.getText().toString().trim());
             return true;
         });
-        bar.addView(button("←", v -> back()));
         bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(button("⟳", v -> web.reload()));
+
+        strip = new LinearLayout(this);
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.addView(strip);
+        tabRow.addView(scroll, new LinearLayout.LayoutParams(0, -2, 1));
+        tabRow.addView(button("＋", v -> open(HOME)));
+        tabRow.addView(button("✕", v -> close()));
+
         secret = button("Private: off", v -> hide(!hidden));
-        bar.addView(secret);
+        for (Button b : new Button[]{button("←", v -> back()), button("→", v -> { if (web.canGoForward()) web.goForward(); }),
+                button("⟳", v -> web.reload()), button("🏠", v -> go(HOME)), secret})
+            tools.addView(b, new LinearLayout.LayoutParams(0, -2, b == secret ? 2 : 1));
+
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        web = new WebView(this);
+        holder = new FrameLayout(this);
+        page.addView(tabRow);
         page.addView(bar);
         page.addView(progress, new LinearLayout.LayoutParams(-1, 8));
-        page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(holder, new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(tools);
         setContentView(page);
 
         kept = getSharedPreferences("browser", MODE_PRIVATE);
-        if (Build.VERSION.SDK_INT >= 26) web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES); // the phone's password manager
-        WebSettings s = web.getSettings();
+        String last = kept.getString(" last", HOME), open = kept.getString(" tabs", "");
+        int at = kept.getInt(" tab", 0);
+        Runnable start = () -> {
+            restore();
+            if (open.isEmpty()) open(last);
+            else for (String url : open.split("\n")) open(url);
+            if (at >= 0 && at < tabs.size()) show(tabs.get(at));
+        };
+        // Closed while private: what that session left behind is cleared first.
+        if (kept.getBoolean(" private", false)) {
+            open("about:blank");
+            signOutThen(() -> {
+                kept.edit().remove(" private").apply();
+                drop(tabs);
+                start.run();
+            });
+        } else start.run();
+    }
+
+    // ---- tabs ----
+    private WebView tab() {
+        WebView w = new WebView(this);
+        if (Build.VERSION.SDK_INT >= 26) // the phone's password manager, never in private
+            w.setImportantForAutofill(hidden ? View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_AUTOFILL_YES);
+        WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
@@ -75,8 +116,8 @@ public class BrowserActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        web.setWebViewClient(new WebViewClient() {
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
+        w.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String host = String.valueOf(r.getUrl().getHost());
                 for (String ad : ADS)
@@ -88,21 +129,68 @@ public class BrowserActivity extends Activity {
                 return !("https".equals(scheme) || "http".equals(scheme)); // no jumping into other apps
             }
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
-                if (!address.hasFocus()) address.setText(url);
+                if (v == web && !address.hasFocus()) address.setText(url);
             }
-            @Override public void onPageFinished(WebView v, String url) { remember(url); }
+            @Override public void onPageFinished(WebView v, String url) {
+                remember(url);
+                titles();
+            }
         });
-        web.setWebChromeClient(new WebChromeClient() {
+        w.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView v, int done) {
+                if (v != web) return;
                 progress.setProgress(done);
                 progress.setVisibility(done < 100 ? View.VISIBLE : View.INVISIBLE);
             }
+            @Override public void onReceivedTitle(WebView v, String title) { titles(); }
         });
-        web.setDownloadListener((url, agent, disposition, type, length) -> download(url, agent, disposition, type));
-        String last = kept.getString(" last", "https://standardebooks.org/ebooks");
-        // Closed while private: what that session left behind is cleared first.
-        if (kept.getBoolean(" private", false)) signOutThen(() -> { kept.edit().remove(" private").apply(); restore(); go(last); });
-        else { restore(); go(last); }
+        w.setDownloadListener((url, agent, disposition, type, length) -> download(url, agent, disposition, type));
+        // Holding a link opens it in a new tab.
+        w.setOnLongClickListener(v -> {
+            WebView.HitTestResult hit = w.getHitTestResult();
+            if (hit.getType() != WebView.HitTestResult.SRC_ANCHOR_TYPE || hit.getExtra() == null) return false;
+            open(hit.getExtra());
+            return true;
+        });
+        return w;
+    }
+    private void open(String url) {
+        if (tabs.size() >= MOST_TABS) { say("Close a tab first (" + MOST_TABS + " at most)"); return; }
+        WebView w = tab();
+        tabs.add(w);
+        show(w);
+        w.loadUrl(url);
+    }
+    private void show(WebView w) {
+        web = w;
+        holder.removeAllViews();
+        holder.addView(w);
+        address.clearFocus();
+        address.setText(w.getUrl() == null ? "" : w.getUrl());
+        progress.setVisibility(View.INVISIBLE);
+        titles();
+    }
+    private void close() {
+        int at = tabs.indexOf(web);
+        tabs.remove(at);
+        holder.removeAllViews();
+        web.destroy();
+        if (tabs.isEmpty()) open(HOME);
+        else show(tabs.get(Math.max(0, at - 1)));
+    }
+    private void drop(java.util.List<WebView> list) {
+        holder.removeAllViews();
+        for (WebView w : list) w.destroy();
+        list.clear();
+    }
+    private void titles() {
+        strip.removeAllViews();
+        for (WebView w : tabs) {
+            String title = w.getTitle() == null || w.getTitle().isEmpty() ? "New tab" : w.getTitle();
+            Button b = button((hidden ? "🕶 " : "") + (title.length() > 16 ? title.substring(0, 15) + "…" : title), v -> show(w));
+            b.setAlpha(w == web ? 1f : 0.45f);
+            strip.addView(b);
+        }
     }
 
     private Button button(String text, View.OnClickListener click) {
@@ -164,20 +252,43 @@ public class BrowserActivity extends Activity {
         jar.flush();
     }
 
-    /** Private mode starts signed out. Ending it forgets that session and brings back the saved sign-ins. */
+    /** Private mode has its own tabs and starts signed out. Ending it closes them and brings back the saved sign-ins. */
     private void hide(boolean on) {
-        if (on) rememberAll();
+        if (on) {
+            rememberAll();
+            saveTabs();
+            normal = tabs;
+            normalTab = web;
+            for (WebView w : normal) w.onPause(); // they must not run inside the private session
+        }
         hidden = on;
         secret.setText(on ? "Private: on" : "Private: off");
-        if (Build.VERSION.SDK_INT >= 26) web.setImportantForAutofill(on ? View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_AUTOFILL_YES);
         kept.edit().putBoolean(" private", on).apply();
-        web.clearCache(true);
-        web.clearHistory();
-        web.clearFormData();
+        secret.setEnabled(false);
+        holder.removeAllViews();
+        if (!on) {
+            web.clearCache(true);
+            drop(tabs);
+        }
         signOutThen(() -> {
-            if (!on) restore();
-            web.reload();
+            if (on) {
+                tabs = new java.util.ArrayList<>();
+                open(HOME);
+            } else {
+                restore();
+                tabs = normal;
+                normal = null;
+                for (WebView w : tabs) w.onResume();
+                show(normalTab);
+            }
+            secret.setEnabled(true);
         });
+    }
+    private void saveTabs() {
+        if (hidden) return;
+        StringBuilder urls = new StringBuilder();
+        for (WebView w : tabs) if (w.getUrl() != null && w.getUrl().startsWith("https://")) urls.append(w.getUrl()).append('\n');
+        kept.edit().putString(" tabs", urls.toString().trim()).putInt(" tab", tabs.indexOf(web)).apply();
     }
     private void signOutThen(Runnable next) {
         CookieManager.getInstance().removeAllCookies(done -> next.run());
@@ -185,7 +296,10 @@ public class BrowserActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
-        if (!hidden) rememberAll();
+        if (!hidden) {
+            rememberAll();
+            saveTabs();
+        }
         CookieManager.getInstance().flush();
     }
     @Override protected void onDestroy() {
@@ -193,7 +307,8 @@ public class BrowserActivity extends Activity {
             web.clearCache(true);
             signOutThen(() -> { restore(); kept.edit().remove(" private").apply(); });
         }
-        web.destroy();
+        drop(tabs);
+        if (normal != null) drop(normal);
         super.onDestroy();
     }
 

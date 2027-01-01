@@ -50,7 +50,7 @@ function readHTML(doc, base, site) {
   // The same book in two formats is one book.
   const names = new Map();
   for (const f of files) {
-    const stem = decodeURIComponent(f.href.split('?')[0].split('/').pop()).replace(/\.(epub|pdf)$/i, '');
+    const stem = decodeURIComponent(f.href.split('?')[0].split('/').pop()).replace(/\.(epub|pdf)$/i, '').replace(/(\.kepub|_advanced)$/i, '');
     if (!names.has(stem) || kind(f.href, f.a.type) === 'epub') names.set(stem, f);
   }
   if (!licence) out.locked += names.size;
@@ -82,34 +82,50 @@ const banned = robots => {
   return out;
 };
 
+// What has been read of each website, so a later search carries on instead of asking for the same pages again.
+const visited = new Map();
+const busySite = e => /error (429|503)/.exec(e.message);
+const restUntil = host => { try { return +localStorage.getItem('vq-rest-' + host) || 0; } catch { return 0; } };
+const rest = (host, seconds) => { try { localStorage.setItem('vq-rest-' + host, Date.now() + seconds * 1000); } catch { /* only forgotten after a restart */ } };
+
 async function crawlSite(start, want, tell) {
   const get = url => call(id => Admin.page(id, url));
   const first = absolute(start, start), site = new URL(first).host.replace(/^www\./, ''), host = new URL(first).host;
-  let no = [];
-  try { no = banned((await get(new URL('/robots.txt', first).href)).text); } catch { /* none given */ }
-  const queue = [first], done = new Set(), books = new Map();
-  let locked = 0, read = 0;
-  while (queue.length && read < PAGES && books.size < want) {
+  if (!visited.has(first)) visited.set(first, { queue: [first], done: new Set(), books: new Map(), locked: 0, read: 0, no: null });
+  const kept = visited.get(first), { queue, done, books } = kept;
+  // Only books that are not in the app yet count towards the number asked for.
+  const fresh = () => [...books.values()].filter(b => !inApp(b)).length;
+  const result = () => ({ books: [...books.values()], locked: kept.locked, read: kept.read, wait: Math.max(0, Math.ceil((restUntil(host) - Date.now()) / 60000)) });
+  // A site that asked for a rest gets one; what was already found is shown.
+  if (restUntil(host) > Date.now()) return result();
+  const slow = e => rest(host, +(/wait (\d+)/.exec(e.message)?.[1] || 600));
+  if (!kept.no) try { kept.no = banned((await get(new URL('/robots.txt', first).href)).text); }
+  catch (e) { if (busySite(e)) { slow(e); return result(); } kept.no = []; }
+  let read = 0;
+  while (queue.length && read < PAGES && fresh() < want) {
     const url = queue.shift();
     const at = new URL(url);
-    if (done.has(url) || no.some(p => (at.pathname + at.search).startsWith(p))) continue;
-    done.add(url);
-    let page;
+    if (done.has(url) || kept.no.some(p => (at.pathname + at.search).startsWith(p))) continue;
     // Sites are read gently, one page at a time.
-    if (read) await new Promise(r => setTimeout(r, 400));
-    try { page = await get(url); } catch (e) { if (!read) throw e; continue; }
-    read++;
+    if (kept.read) await new Promise(r => setTimeout(r, 1000));
+    let page;
+    try { page = await get(url); } catch (e) {
+      if (busySite(e)) { queue.unshift(url); slow(e); break; }
+      if (!kept.read) { visited.delete(first); throw e; }
+      done.add(url); continue;
+    }
+    done.add(url); read++; kept.read++;
     const xml = /^\s*(<\?xml[^>]*>\s*)?(<\?[^>]*>\s*)*<feed[\s>]/.test(page.text);
     const doc = new DOMParser().parseFromString(page.text, xml ? 'application/xml' : 'text/html');
     const found = (xml ? readCatalog : readHTML)(doc, page.url || url, site);
-    locked += found.locked;
+    kept.locked += found.locked;
     // Study material stays out here too.
     for (const b of found.books) if (b.title && isReading({ title: b.title, subjects: [...b.subjects, 'fiction'] })) books.set(b.url, b);
     const links = found.links.filter(l => l && !done.has(l) && (xml || new URL(l).host === host));
     // A site's own book catalog is the quickest way through it.
     if (!xml && /opds/i.test(page.text) && links[0]) queue.unshift(links.shift());
     xml ? queue.unshift(...links) : queue.push(...links);
-    tell?.(`Reading the website: ${read} pages, ${books.size} books found`);
+    tell?.(`Reading the website: ${read} pages, ${fresh()} new books found`);
   }
-  return { books: [...books.values()], locked, read };
+  return result();
 }

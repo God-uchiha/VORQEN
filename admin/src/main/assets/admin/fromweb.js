@@ -138,9 +138,10 @@ async function findBooks(more) {
       await loadCatalog();
       web_.list = matching(link);
     } else if (link.site === 'web') {
-      const found = await crawlSite(link.url, web_.size + shelf.length, text => { const e = $('#web-load'); if (e) e.textContent = text; });
+      const found = await crawlSite(link.url, web_.size, text => { const e = $('#web-load'); if (e) e.textContent = text; });
       web_.list = unseenFirst(found.books);
-      if (!found.books.length) web_.note = found.locked
+      if (found.wait) web_.note = `This website asked me to slow down (error 429), so I stopped. ${web_.list.filter(b => !inApp(b)).length ? 'Showing what was found so far.' : 'Nothing new was found yet.'} Try again in about ${found.wait} min.`;
+      else if (!found.books.length) web_.note = found.locked
         ? `This website has ${found.locked} book files, but it does not say they are free to share, so they were left out. If you have permission, download them and use Add books.`
         : `No free book files found on this website (${found.read} pages read). Some sites hide their files behind a login or buttons.`;
     } else {
@@ -241,7 +242,11 @@ async function takeBooks(now) {
       if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) { Admin.discard(got.id); continue; }
       const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
       drafts.push(d); added.push(d); save();
-    } catch (e) { failed.push(`${b.title}: ${e.message}`); }
+    } catch (e) {
+      failed.push(`${b.title}: ${e.message}`);
+      // Asking again straight away would only be refused.
+      if (/error 429/.test(e.message)) break;
+    }
   }
   end();
   if (failed.length) toast(failed[0] + (failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''));
