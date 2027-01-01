@@ -424,7 +424,7 @@ public class AdminActivity extends Activity {
                 try {
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf", "text/plain"}), 1);
+                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf", "text/plain", "application/zip", "application/x-zip-compressed"}), 1);
                 } catch (ActivityNotFoundException e) {
                     js("onPickError('No file picker on this phone')");
                 }
@@ -467,16 +467,24 @@ public class AdminActivity extends Activity {
         File[] folders = new File(getFilesDir(), "inbox").listFiles(File::isDirectory);
         if (folders == null) return;
         JSONArray got = new JSONArray();
+        boolean zipped = false;
         for (File folder : folders) {
             File[] files = folder.listFiles();
             if (files != null) for (File f : files) {
-                try { got.put(keep(new FileInputStream(f), f.getName(), f.getName().endsWith(".pdf") ? "pdf" : "epub", null)); }
+                try {
+                    if (f.getName().toLowerCase().endsWith(".zip")) { zipped = true; unzip(new FileInputStream(f), f.getName(), got); }
+                    else got.put(keep(new FileInputStream(f), f.getName(), f.getName().endsWith(".pdf") ? "pdf" : "epub", null));
+                }
                 catch (Exception e) { js("onPickError(" + JSONObject.quote(String.valueOf(e.getMessage())) + ")"); }
-                f.delete();
+                if (f.getName().toLowerCase().endsWith(".zip") && getSharedPreferences("zips", MODE_PRIVATE).contains(f.getName())) {
+                    File back = new File(getFilesDir(), "downloads");
+                    back.mkdirs();
+                    folder.renameTo(new File(back, folder.getName()));
+                } else f.delete();
             }
             folder.delete();
         }
-        if (got.length() > 0) js("onPicked(" + got + ")");
+        if (got.length() > 0 || zipped) js("onPicked(" + got + ")");
     }
 
     @Override protected void onResume() {
@@ -499,7 +507,11 @@ public class AdminActivity extends Activity {
             for (int i = 0; i < count; i++) {
                 Uri uri = data.getClipData() != null ? data.getClipData().getItemAt(i).getUri() : data.getData();
                 if (count > 1) js("window.onCopying&&onCopying(" + (i + 1) + "," + count + ")");
-                try { picked.put(copy(uri)); }
+                try {
+                    String name = displayName(uri);
+                    if (name.toLowerCase().endsWith(".zip")) unzip(getContentResolver().openInputStream(uri), name, picked);
+                    else picked.put(copy(uri));
+                }
                 catch (Exception e) { js("onPickError(" + JSONObject.quote(String.valueOf(e.getMessage())) + ")"); }
             }
             js("onPicked(" + picked + ")");
@@ -530,13 +542,34 @@ public class AdminActivity extends Activity {
     }
 
     /** Copies a chosen file into the cache, named by its SHA-256 so duplicates are obvious. */
-    private JSONObject copy(Uri uri) throws Exception {
-        String name = "book";
+    private String displayName(Uri uri) {
         try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
         }
+        return "book";
+    }
+
+    /** Takes the next group of books out of a ZIP. Choosing the same ZIP again carries on where this stopped. */
+    private void unzip(InputStream source, String name, JSONArray got) throws Exception {
+        android.content.SharedPreferences seen = getSharedPreferences("zips", MODE_PRIVATE);
+        java.util.Set<String> done = new java.util.HashSet<>(seen.getStringSet(name, new java.util.HashSet<>()));
+        int before = done.size();
+        ZipBooks.Result r = ZipBooks.read(source, done, 200, (file, ext, data) -> {
+            got.put(keep(data, file, ext, null));
+            js("window.onCopying&&onCopying(" + got.length() + "," + got.length() + ")");
+        });
+        if (r.more) seen.edit().putStringSet(name, done).apply();
+        else seen.edit().remove(name).apply(); // finished: the next time starts over
+        String said = r.more ? "Took " + r.taken + " books. Publish them, then choose the same ZIP again for more."
+                : r.taken == 0 ? (before > 0 ? "No more books in " + name : "No EPUB or PDF books in " + name)
+                : r.failed > 0 ? r.failed + " files in " + name + " could not be read" : null;
+        if (said != null) js("window.onPickError&&onPickError(" + JSONObject.quote(said) + ")");
+    }
+
+    private JSONObject copy(Uri uri) throws Exception {
+        String name = displayName(uri);
         String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
-        if (!ext.matches("epub|pdf|txt")) throw new IOException(name + ": only EPUB, PDF and TXT");
+        if (!ext.matches("epub|pdf|txt")) throw new IOException(name + ": only EPUB, PDF, TXT and ZIP");
         try (InputStream in = getContentResolver().openInputStream(uri)) { return keep(in, name, ext, null); }
     }
 

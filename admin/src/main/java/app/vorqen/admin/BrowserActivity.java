@@ -420,8 +420,9 @@ public class BrowserActivity extends Activity {
 
     private void download(String address, String agent, String disposition, String type) {
         String guess = URLUtil.guessFileName(address, disposition, type), lower = guess.toLowerCase(Locale.ROOT);
-        String ext = lower.endsWith(".epub") || "application/epub+zip".equals(type) ? "epub" : lower.endsWith(".pdf") || "application/pdf".equals(type) ? "pdf" : null;
-        if (ext == null || !address.startsWith("https://")) { say("Only EPUB and PDF books can be downloaded here"); return; }
+        String ext = lower.endsWith(".epub") || "application/epub+zip".equals(type) ? "epub" : lower.endsWith(".pdf") || "application/pdf".equals(type) ? "pdf"
+                : lower.endsWith(".zip") || "application/zip".equals(type) ? "zip" : null;
+        if (ext == null || !address.startsWith("https://")) { say("Only EPUB, PDF and ZIP can be downloaded here"); return; }
         String stem = guess.replaceAll("\\.[A-Za-z0-9]{1,5}$", "").replaceAll("[\\\\/:*?\"<>|]", " ").trim();
         String name = clean(stem) + "." + ext;
         File store = new File(getFilesDir(), "downloads");
