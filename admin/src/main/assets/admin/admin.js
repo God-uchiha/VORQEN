@@ -185,6 +185,8 @@ async function lookUp(d, chosen) {
   try { d.info = await Autofill.fill(d, guessCategory, chosen) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : d.options?.length ? 'Which book is it? Tap one below.' : 'Not found online. Type the book name in Title, then tap Fill details.'; }
   catch { d.info = 'Could not look it up. Check your internet, then tap Fill details.'; }
 }
+// A picture that will not load leaves a plain space, not a broken-image sign.
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 async function findCover(d) {
   try {
     const bytes = await (await fetch('/files/' + d.id)).arrayBuffer();

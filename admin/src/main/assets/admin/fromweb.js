@@ -228,7 +228,7 @@ async function takeBooks(now) {
   if (!books.length) return;
   begin('Downloading…');
   const added = [], failed = [];
-  let last = 0;
+  let last = 0, refused = '';
   for (const [i, b] of books.entries()) {
     if (stopping) break;
     const text = `Downloading ${i + 1} of ${books.length}: ${b.title}`;
@@ -239,14 +239,23 @@ async function takeBooks(now) {
       await new Promise(r => setTimeout(r, Math.max(0, last + 2000 - Date.now())));
       last = Date.now();
       const file = b.ia ? await iaFile(b) : b;
+      // A site that asked for a rest is not asked again until the rest is over.
+      const left = restUntil(new URL(file.url).host) - Date.now();
+      if (left > 0) throw new Error(`error 429 wait ${Math.ceil(left / 1000)}`);
       const got = await call(id => Admin.fetch(id, file.url, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
       if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) { Admin.discard(got.id); continue; }
       const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
       drafts.push(d); added.push(d); save();
     } catch (e) {
+      if (/error 429/.test(e.message)) {
+        // Nothing is lost: this book and the rest stay ticked for later.
+        const seconds = +(/wait (\d+)/.exec(e.message)?.[1] || 600);
+        try { rest(new URL(b.ia ? 'https://archive.org' : b.url).host, seconds); } catch { /* no address to remember */ }
+        books.slice(i).forEach(x => web_.picked.set(x.key, x));
+        refused = `The website is refusing downloads for now (error 429). ${books.length - i} ${books.length - i === 1 ? 'book is' : 'books are'} still ticked. Try again in about ${Math.ceil(seconds / 60)} min.`;
+        break;
+      }
       failed.push(`${b.title}: ${e.message}`);
-      // Asking again straight away would only be refused.
-      if (/error 429/.test(e.message)) break;
     }
   }
   end();
@@ -254,6 +263,7 @@ async function takeBooks(now) {
   const sure = now ? added.filter(d => d.rights) : [];
   if (sure.length && !stopping) await publish(sure);
   else if (added.length) toast('Added to Waiting. Check them and choose why you may share them.');
+  if (refused) { web_.note = refused; tab = 'web'; render(); }
 }
 
 function webScreen() {

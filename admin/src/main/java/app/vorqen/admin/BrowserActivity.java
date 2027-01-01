@@ -158,7 +158,7 @@ public class BrowserActivity extends Activity {
         String[] names = new String[books.size()];
         boolean[] ticked = new boolean[names.length];
         for (int i = 0; i < names.length; i++)
-            names[i] = books.get(i).getName() + String.format(Locale.ROOT, "  (%.1f MB)", books.get(i).length() / 1e6);
+            names[i] = shownName(books.get(i)) + String.format(Locale.ROOT, "  (%.1f MB)", books.get(i).length() / 1e6);
         new AlertDialog.Builder(this).setTitle("Tick the books you want")
                 .setMultiChoiceItems(names, ticked, (d, i, on) -> ticked[i] = on)
                 .setPositiveButton("Add to Waiting", (d, w) -> {
@@ -413,9 +413,10 @@ public class BrowserActivity extends Activity {
         String ext = lower.endsWith(".epub") || "application/epub+zip".equals(type) ? "epub" : lower.endsWith(".pdf") || "application/pdf".equals(type) ? "pdf" : null;
         if (ext == null || !address.startsWith("https://")) { say("Only EPUB and PDF books can be downloaded here"); return; }
         String stem = guess.replaceAll("\\.[A-Za-z0-9]{1,5}$", "").replaceAll("[\\\\/:*?\"<>|]", " ").trim();
-        String name = (stem.length() > 120 ? stem.substring(0, 120) : stem) + "." + ext;
+        String name = clean(stem) + "." + ext;
         File store = new File(getFilesDir(), "downloads");
         store.mkdirs();
+        String pageTitle = web.getTitle(); // read now: the tab may move on
         say("Downloading " + name);
         new Thread(() -> {
             File part = new File(store, System.currentTimeMillis() + ".part");
@@ -443,15 +444,56 @@ public class BrowserActivity extends Activity {
                     }
                     break;
                 }
+                // The book's own title beats the website's file name, which is often just letters and numbers.
+                String better = ext.equals("epub") ? epubTitle(part) : null;
+                if (better == null && looksRandom(stem) && pageTitle != null && !pageTitle.startsWith("http")) better = pageTitle;
+                String named = better == null ? name : clean(better) + "." + ext;
                 // One folder per download, so the book keeps its own name.
                 File folder = new File(store, part.getName().replace(".part", ""));
-                if (!folder.mkdirs() || !part.renameTo(new File(folder, name))) throw new IOException("Could not save the book");
-                say(name + " saved. Open ⋮ then Downloads to add it to Waiting");
+                if (!folder.mkdirs() || !part.renameTo(new File(folder, named))) throw new IOException("Could not save the book");
+                say(named + " saved. Open ⋮ then Downloads to add it to Waiting");
             } catch (Exception e) {
                 part.delete();
                 say("Download failed: " + e.getMessage());
             }
         }).start();
+    }
+
+    private static String clean(String name) {
+        String out = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (out.startsWith(".")) out = out.substring(1);
+        return out.isEmpty() ? "Book" : out.length() > 80 ? out.substring(0, 80).trim() : out;
+    }
+    /** One unbroken run of letters and digits, or a bare "download", says nothing about the book. */
+    private static boolean looksRandom(String stem) {
+        return stem.matches("(?i)(download|downloadfile|file|book|get|index)( ?\\(?\\d+\\)?)?") || stem.matches("[A-Za-z0-9]{8,}");
+    }
+    private String shownName(File f) {
+        String title = f.getName().endsWith(".epub") ? epubTitle(f) : null;
+        return title == null ? f.getName() : clean(title);
+    }
+    /** The title and author written inside an EPUB. */
+    private static String epubTitle(File file) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(file)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> all = zip.entries();
+            while (all.hasMoreElements()) {
+                java.util.zip.ZipEntry e = all.nextElement();
+                if (!e.getName().toLowerCase(Locale.ROOT).endsWith(".opf")) continue;
+                ByteArrayOutputStream o = new ByteArrayOutputStream();
+                try (InputStream in = zip.getInputStream(e)) {
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0 && o.size() < 1_000_000; ) o.write(buf, 0, n);
+                }
+                String opf = o.toString("UTF-8"), title = tag(opf, "title"), author = tag(opf, "creator");
+                return title == null ? null : author == null ? title : title + " - " + author;
+            }
+        } catch (IOException ignored) { /* the file name will do */ }
+        return null;
+    }
+    private static String tag(String opf, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<dc:" + name + "\\b[^>]*>([^<]+)<").matcher(opf);
+        String text = m.find() ? android.text.Html.fromHtml(m.group(1)).toString().trim() : "";
+        return text.isEmpty() ? null : text;
     }
 
     private void say(String text) { runOnUiThread(() -> Toast.makeText(getApplicationContext(), text, Toast.LENGTH_LONG).show()); }

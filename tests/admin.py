@@ -221,6 +221,13 @@ with sync_playwright() as p:
     check("on error 429 it stops and shows what it has", page.locator(".found b").all_inner_texts() == ["Lantern Tale"] and page.locator("text=asked me to slow down").count() == 1 and not page.evaluate("__asked.includes('https://slow.example/book/c')"))
     asked = page.evaluate("__asked.length"); page.click("text=Find books"); page.wait_for_timeout(500)
     check("a resting site is not asked again", page.evaluate("__asked.length") == asked and page.locator(".found").count() == 1)
+    page.evaluate("""localStorage.removeItem('vq-rest-refuse.example'); const f = Admin.fetch; window.__f = f;
+      Admin.fetch = id => setTimeout(() => onApi(id, 0, 'The website answered with error 429 wait 300'), 5);
+      web_.list = [{ key: 'web-z', web: true, url: 'https://refuse.example/z.epub', ext: 'epub', rights: 'public-domain', title: 'Refused Tale', authors: [], subjects: [], language: '', year: '', cover: '', description: '', note: '' }];
+      web_.site = 'web'; web_.note = ''; web_.picked.clear(); web_.picked.set('web-z', web_.list[0]); tab = 'web'; render(); takeBooks(true)""")
+    page.wait_for_timeout(2000)
+    check("a refused download stays ticked and says when to retry", page.evaluate("tab === 'web' && web_.picked.has('web-z') && web_.note.includes('5 min')"))
+    page.evaluate("Admin.fetch = __f; render()")
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)

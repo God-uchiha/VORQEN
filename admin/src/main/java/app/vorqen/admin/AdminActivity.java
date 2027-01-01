@@ -297,7 +297,10 @@ public class AdminActivity extends Activity {
                         c.setRequestProperty("User-Agent", "VORQEN-Admin");
                         int status = c.getResponseCode();
                         if (status >= 300 && status < 400) { url = new URL(url, c.getHeaderField("Location")); c.disconnect(); continue; }
-                        if (status != 200) throw new IOException("The library answered with error " + status);
+                        if (status != 200) {
+                            String retry = String.valueOf(c.getHeaderField("Retry-After"));
+                            throw new IOException("The website answered with error " + status + (retry.matches("\\d{1,5}") ? " wait " + retry : ""));
+                        }
                         long total = c.getContentLengthLong();
                         int[] shown = {-1};
                         JSONObject got = keep(c.getInputStream(), "The book", ext, done -> {
