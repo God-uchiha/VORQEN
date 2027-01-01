@@ -168,15 +168,29 @@ const guessCategory = (subjects, title = '') => {
   score.sort((a, b) => (a[0] === 'Fiction') - (b[0] === 'Fiction') || b[1] - a[1]);
   return score.slice(0, 2).map(x => x[0]).join(', ');
 };
+// Drawn through a picture element, which also reads SVG covers.
+const drawable = blob => createImageBitmap(blob).catch(() => new Promise((resolve, reject) => {
+  const img = new Image(), url = URL.createObjectURL(blob);
+  img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Not a picture')); };
+  img.src = url;
+}));
 async function shrink(blob) {
-  const img = await createImageBitmap(blob), w = Math.min(420, img.width);
-  const c = h('canvas', { width: w, height: Math.round(img.height * w / img.width) });
+  const img = await drawable(blob), from = img.width || 420, tall = img.height || 630, w = Math.min(420, from);
+  const c = h('canvas', { width: w, height: Math.round(tall * w / from) });
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.86);
 }
 async function lookUp(d, chosen) {
   try { d.info = await Autofill.fill(d, guessCategory, chosen) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : d.options?.length ? 'Which book is it? Tap one below.' : 'Not found online. Type the book name in Title, then tap Fill details.'; }
   catch { d.info = 'Could not look it up. Check your internet, then tap Fill details.'; }
+}
+async function findCover(d) {
+  try {
+    const bytes = await (await fetch('/files/' + d.id)).arrayBuffer();
+    if (d.ext === 'epub') { const art = await (await Epub.load(bytes)).cover(); if (art) d.cover = await shrink(art); }
+    else if (d.ext === 'pdf' && d.size < 80e6) { const art = await Convert.covers(new Uint8Array(bytes)); d.cover = art.cover || art.first || ''; }
+  } catch { /* published without a picture */ }
 }
 async function describe(file, info) {
   const d = { ...file, title: Autofill.fromName(file.name), fromName: true, author: '', category: '', language: '', year: '', isbn: '', publisher: '', description: '', cover: '', rights: '', note: '' };
@@ -197,6 +211,8 @@ async function describe(file, info) {
     const art = await Convert.covers(new Uint8Array(await (await fetch('/files/' + file.id)).arrayBuffer()));
     // The pages of this very file beat a picture found online.
     if (art.cover) d.cover = art.cover;
+    // A plain first page is still better than no picture.
+    else if (!d.cover && art.first) d.cover = art.first;
     if (art.back) d.back = art.back;
   } catch { /* a PDF that will not open keeps whatever was found online */ }
   return d;
@@ -344,6 +360,7 @@ async function publish(list) {
       try {
         const part = (from, share) => p => note(text, Math.round((i + from + p / 100 * share) * 100 / todo.length));
         if (d.link) { batch.push({ d, entry: entryFor(d, d.url, []) }); continue; }
+        if (!d.cover) await findCover(d);
         store ||= await shelves();
         const home = await room(store);
         const { url } = await send(store, home, `${d.id}.${d.ext}`, d.id, d.size, part(0, .5));

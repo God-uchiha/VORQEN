@@ -152,7 +152,17 @@ const Epub = (() => {
     const coverId = tags(opf, 'meta').find(x => x.getAttribute('name') === 'cover')?.getAttribute('content');
     const coverItem = [...items.values()].find(i => i.props.split(' ').includes('cover-image')) || items.get(coverId);
     return {
-      async cover() { return coverItem && zip.has(coverItem.path) ? new Blob([await zip.bytes(coverItem.path)], { type: coverItem.type }) : null; },
+      // Books name their cover in different ways, so each is tried in turn.
+      async cover() {
+        const pictures = [...items.values()].filter(i => /^image\//.test(i.type) && zip.has(i.path));
+        let pick = pictures.find(i => i === coverItem) || (coverId && pictures.find(i => i.path.endsWith('/' + coverId) || i.path === coverId)) || pictures.find(i => /cover/i.test(i.path));
+        if (!pick && spine.length) {
+          // The picture on the very first page.
+          const first = await zip.text(spine[0].path).catch(() => ''), src = /<(?:img|image)\b[^>]*?(?:src|href)=["']([^"']+)["']/i.exec(first)?.[1];
+          if (src) pick = pictures.find(i => i.path === resolve(spine[0].path, src));
+        }
+        return pick ? new Blob([await zip.bytes(pick.path)], { type: pick.type }) : null;
+      },
       meta: {
         rights: tags(opf, 'rights').map(x => x.textContent).join(' '), sources: [...tags(opf, 'identifier'), ...tags(opf, 'source')].map(x => x.textContent),
         language: tags(opf, 'language')[0]?.textContent, publisher: tags(opf, 'publisher')[0]?.textContent, date: tags(opf, 'date')[0]?.textContent,

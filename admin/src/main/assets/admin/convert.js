@@ -15,7 +15,7 @@ const Convert = (() => {
   }
 
   // A cover is a page that is mostly picture or colour, not black text on white paper.
-  async function snapshot(doc, number, width) {
+  async function snapshot(doc, number, width, any) {
     const page = await doc.getPage(number), words = (await page.getTextContent()).items.map(i => i.str).join('').length;
     const base = page.getViewport({ scale: 1 }), view = page.getViewport({ scale: width / base.width });
     const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(view.width), height: Math.round(view.height) });
@@ -25,14 +25,15 @@ const Convert = (() => {
     const px = x.getImageData(0, 0, 40, 60).data;
     let paper = 0;
     for (let i = 0; i < px.length; i += 4) if (px[i] > 225 && px[i + 1] > 225 && px[i + 2] > 225) paper++;
-    return paper / 2400 < .45 && words < 900 ? canvas.toDataURL('image/jpeg', 0.85) : '';
+    return any || paper / 2400 < .45 && words < 900 ? canvas.toDataURL('image/jpeg', 0.85) : '';
   }
 
   // The front and back covers, when the PDF itself contains them.
   async function covers(bytes) {
     const task = await openPdf(bytes), doc = await task.promise;
     try {
-      return { cover: await snapshot(doc, 1, 420), back: doc.numPages > 3 ? await snapshot(doc, doc.numPages, 420) : '' };
+      const cover = await snapshot(doc, 1, 420);
+      return { cover, first: cover || await snapshot(doc, 1, 420, true), back: doc.numPages > 3 ? await snapshot(doc, doc.numPages, 420) : '' };
     } finally { await task.destroy(); }
   }
 
