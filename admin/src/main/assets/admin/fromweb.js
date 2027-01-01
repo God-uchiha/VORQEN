@@ -141,6 +141,7 @@ async function findBooks(more) {
       const found = await crawlSite(link.url, web_.size, text => { const e = $('#web-load'); if (e) e.textContent = text; });
       web_.list = unseenFirst(found.books);
       if (found.wait) web_.note = `This website asked me to slow down (error 429), so I stopped. ${web_.list.filter(b => !inApp(b)).length ? 'Showing what was found so far.' : 'Nothing new was found yet.'} Try again in about ${found.wait} min.`;
+      else if (found.closed) web_.note = 'This website asks apps not to read these pages, so nothing was read. Signing in does not change that.';
       else if (!found.books.length) web_.note = found.locked
         ? `This website has ${found.locked} book files, but it does not say they are free to share, so they were left out. If you have permission, download them and use Add books.`
         : `No free book files found on this website (${found.read} pages read). Some sites hide their files behind a login or buttons.`;

@@ -95,7 +95,9 @@ async function crawlSite(start, want, tell) {
   const kept = visited.get(first), { queue, done, books } = kept;
   // Only books that are not in the app yet count towards the number asked for.
   const fresh = () => [...books.values()].filter(b => !inApp(b)).length;
-  const result = () => ({ books: [...books.values()], locked: kept.locked, read: kept.read, wait: Math.max(0, Math.ceil((restUntil(host) - Date.now()) / 60000)) });
+  const root = new URL(first).pathname.replace(/\/?$/, '/');
+  const depth = u => { const p = new URL(u).pathname; return p.startsWith(root) ? Math.min(3, p.slice(root.length).split('/').filter(Boolean).length) : 0; };
+  const result = () => ({ books: [...books.values()], locked: kept.locked, read: kept.read, closed: !kept.read && (kept.no || []).some(p => new URL(first).pathname.startsWith(p)), wait: Math.max(0, Math.ceil((restUntil(host) - Date.now()) / 60000)) });
   // A site that asked for a rest gets one; what was already found is shown.
   if (restUntil(host) > Date.now()) return result();
   const slow = e => rest(host, +(/wait (\d+)/.exec(e.message)?.[1] || 600));
@@ -125,6 +127,8 @@ async function crawlSite(start, want, tell) {
     // A site's own book catalog is the quickest way through it.
     if (!xml && /opds/i.test(page.text) && links[0]) queue.unshift(links.shift());
     xml ? queue.unshift(...links) : queue.push(...links);
+    // Pages deeper under the address given are usually the books themselves, so they go first.
+    if (!xml && !/opds/i.test(page.text)) queue.sort((a, b) => depth(b) - depth(a));
     tell?.(`Reading the website: ${read} pages, ${fresh()} new books found`);
   }
   return result();

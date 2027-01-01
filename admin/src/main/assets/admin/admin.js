@@ -245,6 +245,7 @@ window.onPicked = async files => {
   queue.push(...files);
   if (reading) return;
   reading = true;
+  tab = 'add'; // new files show up where they land
   begin('Reading the books…');
   let done = 0;
   while (queue.length && !stopping) {

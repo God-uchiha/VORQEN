@@ -1,6 +1,9 @@
 package app.vorqen.admin;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.graphics.Bitmap;
@@ -72,6 +75,7 @@ public class BrowserActivity extends Activity {
         for (Button b : new Button[]{button("←", v -> back()), button("→", v -> { if (web.canGoForward()) web.goForward(); }),
                 button("⟳", v -> web.reload()), button("🏠", v -> go(HOME)), secret})
             tools.addView(b, new LinearLayout.LayoutParams(0, -2, b == secret ? 2 : 1));
+        tools.addView(button("⋮", this::menu), new LinearLayout.LayoutParams(0, -2, 1));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         holder = new FrameLayout(this);
@@ -100,6 +104,58 @@ public class BrowserActivity extends Activity {
                 start.run();
             });
         } else start.run();
+    }
+
+    // ---- the ⋮ menu ----
+    private static final String[][] SITES = {{"Standard Ebooks", HOME}, {"Project Gutenberg", "https://www.gutenberg.org/ebooks/"},
+            {"Internet Archive books", "https://archive.org/details/texts"}};
+    private void menu(View at) {
+        PopupMenu m = new PopupMenu(this, at);
+        for (String item : new String[]{"📥 Go to Waiting", "📚 Free book sites", "⭐ Save this page", "🔖 Saved pages",
+                web.getSettings().getUserAgentString().contains("Mobile") ? "🖥 Desktop site" : "📱 Mobile site", "🔗 Copy link", "🚪 Sign out of all sites"})
+            m.getMenu().add(item);
+        m.setOnMenuItemClickListener(picked -> {
+            String what = picked.getTitle().toString();
+            if (what.startsWith("📥")) finish();
+            else if (what.startsWith("📚")) choose("Free book sites", SITES);
+            else if (what.startsWith("⭐")) keepPage();
+            else if (what.startsWith("🔖")) saved();
+            else if (what.startsWith("🖥") || what.startsWith("📱")) {
+                String normalAgent = WebSettings.getDefaultUserAgent(this);
+                web.getSettings().setUserAgentString(what.startsWith("🖥") ? normalAgent.replace("Mobile ", "").replaceAll("\\(Linux; Android[^)]*\\)", "(X11; Linux x86_64)") : normalAgent);
+                web.reload();
+            } else if (what.startsWith("🔗")) {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("link", web.getUrl()));
+                say("Link copied");
+            } else new AlertDialog.Builder(this).setMessage("Sign out of every website in this browser?").setNegativeButton("Cancel", null)
+                    .setPositiveButton("Sign out", (d, w) -> {
+                        SharedPreferences.Editor e = kept.edit();
+                        for (String key : kept.getAll().keySet()) if (key.startsWith("https://")) e.remove(key);
+                        e.apply();
+                        signOutThen(() -> web.reload());
+                    }).show();
+            return true;
+        });
+        m.show();
+    }
+    private void choose(String title, String[][] pages) {
+        String[] names = new String[pages.length];
+        for (int i = 0; i < pages.length; i++) names[i] = pages[i][0];
+        new AlertDialog.Builder(this).setTitle(title).setItems(names, (d, i) -> go(pages[i][1])).show();
+    }
+    // Saved pages: one "title<tab>address" per line.
+    private void keepPage() {
+        if (hidden || web.getUrl() == null) { say(hidden ? "Pages are not saved in private" : "Nothing to save"); return; }
+        String all = kept.getString(" saved", ""), title = String.valueOf(web.getTitle()).replaceAll("[\\t\\n]", " ");
+        if (!(all + "\n").contains("\t" + web.getUrl() + "\n")) kept.edit().putString(" saved", (title + "\t" + web.getUrl() + "\n" + all).trim()).apply();
+        say("Page saved");
+    }
+    private void saved() {
+        String all = kept.getString(" saved", "");
+        if (all.isEmpty()) { say("No saved pages yet"); return; }
+        java.util.List<String[]> pages = new java.util.ArrayList<>();
+        for (String line : all.split("\n")) if (line.contains("\t")) pages.add(line.split("\t", 2));
+        choose("Saved pages", pages.toArray(new String[0][]));
     }
 
     // ---- tabs ----
@@ -350,7 +406,12 @@ public class BrowserActivity extends Activity {
                 // One folder per download, so the book keeps its own name.
                 File folder = new File(inbox, part.getName().replace(".part", ""));
                 if (!folder.mkdirs() || !part.renameTo(new File(folder, name))) throw new IOException("Could not save the book");
-                say(name + " saved. Go back to find it in Waiting");
+                // Offer to go straight to the book.
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) say(name + " saved to Waiting");
+                    else new AlertDialog.Builder(this).setTitle("Downloaded").setMessage(name)
+                            .setPositiveButton("Go to Waiting", (d, w) -> finish()).setNegativeButton("Keep browsing", null).show();
+                });
             } catch (Exception e) {
                 part.delete();
                 say("Download failed: " + e.getMessage());
