@@ -88,9 +88,71 @@ const busySite = e => /error (429|503)/.exec(e.message);
 const restUntil = host => { try { return +localStorage.getItem('vq-rest-' + host) || 0; } catch { return 0; } };
 const rest = (host, seconds) => { try { localStorage.setItem('vq-rest-' + host, Date.now() + seconds * 1000); } catch { /* only forgotten after a restart */ } };
 
+// Standard Ebooks lists 48 books on a page, and every download address follows from the book's own address,
+// so its book pages never need to be opened. All its books are dedicated to the public domain (CC0).
+const SE = 'https://standardebooks.org';
+const unslug = s => s.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+const seBook = (path, title, authors, cover) => {
+  const parts = path.split('/').slice(2);
+  return webBook('standardebooks.org', { url: `${SE}${path}/downloads/${parts.join('_')}.epub`, ext: 'epub', rights: 'public-domain',
+    title: title || unslug(parts[1]), authors: authors.length ? authors : [unslug(parts[0])], language: 'en', cover });
+};
+const sePath = href => { const u = new URL(href); return u.host === 'standardebooks.org' && /^\/ebooks\/[^/.]+(\/[^/.]+)+$/.test(u.pathname) && !/\/(downloads|text)(\/|$)/.test(u.pathname) ? u.pathname : ''; };
+function readStandard(doc, base) {
+  const found = new Map();
+  const words = a => a.textContent.replace(/\s+/g, ' ').trim();
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const href = absolute(a.getAttribute('href'), base), path = href && sePath(href);
+    if (!path) continue;
+    const item = a.closest('li') || a.parentElement;
+    const b = found.get(path) || { title: '', authors: [], cover: '' };
+    b.title ||= words(a);
+    const author = path.split('/').slice(0, 3).join('/');
+    b.authors = [...item.querySelectorAll('a[href]')].filter(x => new URL(absolute(x.getAttribute('href'), base) || SE).pathname === author).map(words).filter(Boolean).slice(0, 1);
+    b.cover ||= absolute(item.querySelector('img[src]')?.getAttribute('src') || '', base);
+    if (!/\/images\//.test(b.cover)) b.cover = '';
+    found.set(path, b);
+  }
+  return [...found].map(([path, b]) => seBook(path, b.title, b.authors, b.cover));
+}
+async function crawlStandard(first, want, tell) {
+  const get = url => call(id => Admin.page(id, url)), host = 'standardebooks.org';
+  const address = new URL(first);
+  address.host = host;
+  // A link to one book needs no reading at all.
+  if (/^\/ebooks\/[^/]+(\/[^/]+)+$/.test(address.pathname)) return { books: [seBook(address.pathname.replace(/\/$/, ''), '', [], '')], locked: 0, read: 1, closed: false, wait: 0 };
+  if (address.pathname === '/') address.pathname = '/ebooks';
+  if (!visited.has(first)) visited.set(first, { page: 1, books: new Map(), end: false });
+  const kept = visited.get(first), { books } = kept;
+  const fresh = () => [...books.values()].filter(b => !inApp(b)).length;
+  const result = () => ({ books: [...books.values()], locked: 0, read: kept.page - 1, closed: false, wait: Math.max(0, Math.ceil((restUntil(host) - Date.now()) / 60000)) });
+  if (!kept.no && restUntil(host) <= Date.now()) try { kept.no = banned((await get(SE + '/robots.txt')).text); }
+  catch { kept.no = []; }
+  if ((kept.no || []).some(p => address.pathname.startsWith(p))) return { ...result(), closed: true };
+  for (let read = 0; !kept.end && read < PAGES && fresh() < want && restUntil(host) <= Date.now(); read++) {
+    address.searchParams.set('page', kept.page);
+    address.searchParams.set('per-page', '48');
+    if (read) await new Promise(r => setTimeout(r, 3000));
+    let page;
+    try { page = await get(address.href); } catch (e) {
+      if (busySite(e)) { rest(host, +(/wait (\d+)/.exec(e.message)?.[1] || 600)); break; }
+      if (/error 404/.test(e.message) && kept.page > 1) { kept.end = true; break; }
+      if (!books.size) { visited.delete(first); throw e; }
+      break;
+    }
+    const before = books.size;
+    for (const b of readStandard(new DOMParser().parseFromString(page.text, 'text/html'), page.url || address.href)) books.set(b.url, b);
+    if (books.size === before) kept.end = true;
+    else kept.page++;
+    tell?.(`Reading the book list: ${books.size} books seen, ${fresh()} new`);
+  }
+  return result();
+}
+
 async function crawlSite(start, want, tell) {
   const get = url => call(id => Admin.page(id, url));
   const first = absolute(start, start), site = new URL(first).host.replace(/^www\./, ''), host = new URL(first).host;
+  if (site === 'standardebooks.org') return crawlStandard(first, want, tell);
   if (!visited.has(first)) visited.set(first, { queue: [first], done: new Set(), books: new Map(), locked: 0, read: 0, no: null });
   const kept = visited.get(first), { queue, done, books } = kept;
   // Only books that are not in the app yet count towards the number asked for.

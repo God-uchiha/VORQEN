@@ -243,6 +243,13 @@ with sync_playwright() as p:
     page.click("text=Add to app now"); page.wait_for_timeout(2000)
     ids = page.evaluate("__shelf.books.map(b => b.sha256)")
     check("auto add never repeats a book", len(ids) == len(set(ids)))
+    page.evaluate("""localStorage.removeItem('vq-rest-standardebooks.org'); const li = n => '<li><a href="/ebooks/ann-writer/tale-' + n + '"><img src="/images/covers/x' + n + '.jpg"></a><p><a href="/ebooks/ann-writer/tale-' + n + '">Tale Number ' + n + '</a></p><p><a href="/ebooks/ann-writer">Ann Writer</a></p></li>';
+      __pages['https://standardebooks.org/ebooks?page=1&per-page=48'] = '<ol>' + li(1) + li(2) + '</ol>';
+      __pages['https://standardebooks.org/ebooks?page=2&per-page=48'] = '<ol></ol>';
+      __asked = []; tab = 'web'; web_.size = 20; web_.text = 'https://standardebooks.org/ebooks'; render()""")
+    page.click("text=Find books"); page.wait_for_selector(".found", timeout=20000); page.wait_for_timeout(500)
+    got = page.evaluate("JSON.stringify([web_.list.map(b => [b.title, b.authors[0], b.url]), __asked.filter(u => !u.endsWith('robots.txt')).length])")
+    check("Standard Ebooks is read from its list pages only " + got, '"Tale Number 1","Ann Writer","https://standardebooks.org/ebooks/ann-writer/tale-1/downloads/ann-writer_tale-1.epub"' in got and got.endswith(',2]'))
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)
