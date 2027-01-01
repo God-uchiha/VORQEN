@@ -228,7 +228,8 @@ const note = (text, part) => {
   if (b) b.value = busy.part;
 };
 function begin(text) { busy = { text, part: 0 }; stopping = false; Admin.awake?.(true); tab = 'add'; render(); }
-function end() { busy = null; Admin.awake?.(false); writeDrafts(); render(); }
+let holding = false; // a long run keeps going between its groups
+function end() { busy = null; if (!holding) Admin.awake?.(false); writeDrafts(); render(); }
 window.onCopying = (n, of) => { if (!busy) begin(''); note(`Copying file ${n} of ${of}…`, 0); };
 
 // The same book under a slightly different file or title is still the same book.

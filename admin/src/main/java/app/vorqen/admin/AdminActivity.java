@@ -66,6 +66,23 @@ public class AdminActivity extends Activity {
         web.loadUrl("https://" + HOST + "/admin/index.html");
     }
 
+    /** While books are being added the work carries on behind other apps. */
+    private void keepGoing(boolean on) {
+        Intent service = new Intent(this, KeepService.class);
+        // The page must not be treated as idle just because it is out of sight.
+        web.setRendererPriorityPolicy(on ? WebView.RENDERER_PRIORITY_IMPORTANT : WebView.RENDERER_PRIORITY_BOUND, !on);
+        if (!on) { stopService(service); return; }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
+        if (!KeepService.running) try { startForegroundService(service); }
+        catch (RuntimeException ignored) { /* not allowed right now: the work still runs while the app is open */ }
+    }
+
+    @Override protected void onDestroy() {
+        stopService(new Intent(this, KeepService.class));
+        super.onDestroy();
+    }
+
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
@@ -374,6 +391,7 @@ public class AdminActivity extends Activity {
             runOnUiThread(() -> {
                 if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                keepGoing(on);
             });
         }
         @JavascriptInterface public void discard(String id) {

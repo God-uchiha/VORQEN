@@ -210,12 +210,12 @@ const waitingLink = b => ({ id: b.key, link: true, url: b.url, ext: b.ext, size:
   language: lang2(b.language), year: '', isbn: '', publisher: '', description: '', cover: b.cover, rights: b.rights, note: b.note });
 
 // Websites are asked slowly, and a refusal is waited out for as long as the site says.
-const PACE = { gap: 30000, second: 1000, refusals: 6 };
+const PACE = { gap: 10000, slowest: 30000, second: 1000, refusals: 6 };
 async function pause(ms, text) {
   const until = Date.now() + ms;
   while (!stopping && Date.now() < until) {
     const s = Math.ceil((until - Date.now()) / 1000);
-    note(`${text} ${s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s'}. Keep the app open.`);
+    note(`${text} ${s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s'}. You can use other apps.`);
     await new Promise(r => setTimeout(r, Math.min(PACE.second, until - Date.now())));
   }
 }
@@ -237,7 +237,9 @@ async function takeBooks(now) {
     end();
   }
   if (!books.length) return;
+  holding = true;
   begin('Downloading…');
+  let gap = PACE.gap;
   const ready = [], failed = [];
   let waiting = 0, refusals = 0, last = 0, i = 0;
   // What has arrived goes into the app while the rest is still coming.
@@ -258,7 +260,7 @@ async function takeBooks(now) {
       const left = restUntil(url.host) - Date.now();
       if (left > 0) { await flush(); await pause(left, `The website asked for a rest. ${books.length - i} to go, starting again in`); continue; }
       // Counted from the last start, so time already spent downloading is not waited twice.
-      await pause(last + (b.web ? PACE.gap : PACE.gap / 15) - Date.now(), `Next: ${b.title}, in`);
+      await pause(last + (b.web ? gap : Math.min(gap, 2000)) - Date.now(), `Next: ${b.title}, in`);
       if (stopping) break;
       last = Date.now();
       note(text, Math.round(i * 100 / books.length));
@@ -273,6 +275,7 @@ async function takeBooks(now) {
     } catch (e) {
       if (/error 429/.test(e.message)) {
         if (++refusals >= PACE.refusals) break;
+        gap = Math.min(PACE.slowest, gap * 2); // go slower after being told to
         // The same book is tried again once the site's rest is over, longer each time.
         const seconds = Math.min(3600, +(/wait (\d+)/.exec(e.message)?.[1] || 600) * refusals);
         try { rest(new URL(b.ia ? 'https://archive.org' : b.url).host, seconds); } catch { /* no address to remember */ }
@@ -287,6 +290,7 @@ async function takeBooks(now) {
   const remaining = books.slice(i), stopped = stopping;
   remaining.forEach(x => web_.picked.set(x.key, x));
   if (ready.length) await publish(ready.splice(0));
+  holding = false;
   end();
   if (failed.length) toast(failed[0] + (failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''));
   else if (waiting) toast('Added to Waiting. Check them and choose why you may share them.');
