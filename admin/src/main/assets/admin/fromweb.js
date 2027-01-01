@@ -296,6 +296,38 @@ async function takeBooks(now) {
   }
 }
 
+// One tap: pick story books not yet in the app and publish them, with nothing to search or tick.
+const AUTO_KINDS = [['', 'A mix of everything'], ['adventure', 'Adventure'], ['detective', 'Detective and mystery'], ['love stories', 'Romance'], ['science fiction', 'Science fiction'], ['horror', 'Horror'], ['humor', 'Comedy'], ['children', 'For children'], ['biography', 'Life stories']];
+const auto_ = { count: 50, kind: '' };
+async function autoAdd() {
+  if (busy) return;
+  begin('Getting the book list…');
+  try {
+    await loadCatalog();
+    Object.assign(web_, { site: 'gut', list: matching({ words: auto_.kind }), start: 0, note: '' });
+    web_.picked.clear();
+    const size = web_.size;
+    web_.size = auto_.count;
+    const books = page().out;
+    web_.size = size;
+    if (!books.length) web_.note = 'No new books of this kind are left. Pick another kind or language.';
+    else if (!stopping) {
+      note(`Adding ${books.length} books…`, 50);
+      const n = await publishLinks(books);
+      remember(books.map(b => b.key));
+      toast(n === 1 ? '1 book added to the app' : `${n} books added to the app`);
+    }
+  } catch (e) { web_.note = (e.message || 'No connection') + ' Try again.'; }
+  tab = 'web';
+  end();
+}
+function autoCard() {
+  const pick = (label, key, options) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => { auto_[key] = key === 'count' ? +e.target.value : e.target.value; } }, options.map(([v, l]) => h('option', { value: v, selected: String(auto_[key]) === String(v) }, l))));
+  return h('div', { class: 'card' }, h('b', {}, '⚡ Auto add books'), h('p', { class: 'muted' }, 'Picks Project Gutenberg books you do not have yet and puts them in the app.'),
+    h('div', { class: 'two' }, pick('How many', 'count', [10, 50, 100, 200, 500].map(n => [n, n + ' books'])), pick('Kind', 'kind', AUTO_KINDS)),
+    h('button', { class: 'primary wide', disabled: !!busy, onclick: autoAdd }, 'Add to app now'));
+}
+
 function webScreen() {
   const box = h('input', { type: 'search', placeholder: 'Paste any website, or type a book or topic', value: web_.text, oninput: e => { web_.text = e.target.value; } });
   const { out } = page();
@@ -309,7 +341,7 @@ function webScreen() {
   count();
   const all = out.length && out.every(b => web_.picked.has(b.key));
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
-  return [h('button', { class: 'wide', onclick: () => Admin.browser() }, '🌐 Open browser (sign in and download)'),
+  return [autoCard(), h('button', { class: 'wide', onclick: () => Admin.browser() }, '🌐 Open browser (sign in and download)'),
     h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
       choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['ia', 'Internet Archive (old books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
       h('div', { class: 'two' }, choose('Show at a time', web_.size, [10, 20, 50, 100, 200, 400, 800, 1000].map(n => [n, n + ' books']), v => { web_.size = +v; if (web_.site === 'web') findBooks(); else if (web_.site === 'ia' && web_.next) findBooks(true); else render(); }),
