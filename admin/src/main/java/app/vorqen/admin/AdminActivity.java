@@ -320,6 +320,9 @@ public class AdminActivity extends Activity {
                     if (!ext.matches("epub|pdf")) throw new IOException("Not allowed");
                     URL url = new URL(address);
                     HttpURLConnection c = null;
+                    // Like a browser, what one step hands over is given back on the next, to the same site only.
+                    String cookies = "", from = "", site = url.getHost();
+                    boolean again = false;
                     for (int hop = 0; hop < 6; hop++) {
                         String host = url.getHost();
                         if (!outside(host)) throw new IOException("Not an internet address");
@@ -329,18 +332,27 @@ public class AdminActivity extends Activity {
                         c.setConnectTimeout(20000);
                         c.setReadTimeout(60000);
                         c.setRequestProperty("User-Agent", "VORQEN-Admin");
+                        if (host.equals(site) && !cookies.isEmpty()) c.setRequestProperty("Cookie", cookies);
+                        if (host.equals(site) && !from.isEmpty()) c.setRequestProperty("Referer", from);
                         int status = c.getResponseCode();
                         if (status >= 300 && status < 400) { url = new URL(url, c.getHeaderField("Location")); c.disconnect(); continue; }
                         if (status != 200) {
                             String retry = String.valueOf(c.getHeaderField("Retry-After"));
                             throw new IOException("The website answered with error " + status + (retry.matches("\\d{1,5}") ? " wait " + retry : ""));
                         }
-                        // Some sites answer with a "your download has started" page that leads on to the file.
-                        if (String.valueOf(c.getContentType()).startsWith("text/html")) {
+                        if (host.equals(site) && c.getHeaderFields().get("Set-Cookie") != null)
+                            for (String one : c.getHeaderFields().get("Set-Cookie"))
+                                cookies += (cookies.isEmpty() ? "" : "; ") + one.split(";", 2)[0];
+                        // Some sites answer with a "your download has started" page (HTML or XHTML) that leads on to the file.
+                        if (String.valueOf(c.getContentType()).contains("html")) {
                             String text = start(c.getInputStream());
-                            Matcher next = Pattern.compile("(?i)http-equiv=[\"']refresh[\"'][^>]*?url=([^\"'>]+)").matcher(text);
+                            Matcher next = Pattern.compile("(?i)http-equiv=[\"']refresh[\"'][^>]*?url=['\"]?([^\"'>]+)").matcher(text);
                             URL onward = next.find() ? new URL(url, next.group(1).replace("&amp;", "&")) : null;
-                            if (onward != null && !onward.equals(url)) { url = onward; c.disconnect(); continue; }
+                            // The same address is asked once more, now that the page has been seen.
+                            if (onward != null && (!onward.toString().equals(url.toString()) || !again)) {
+                                again = onward.toString().equals(url.toString());
+                                from = url.toString(); url = onward; c.disconnect(); continue;
+                            }
                             Matcher title = Pattern.compile("(?is)<title>(.*?)</title>").matcher(text);
                             String said = title.find() ? title.group(1).trim() : "no title";
                             throw new IOException("The website sent a web page instead of the book: " + said.substring(0, Math.min(80, said.length())));
