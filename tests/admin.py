@@ -251,6 +251,12 @@ with sync_playwright() as p:
     got = page.evaluate("JSON.stringify([web_.list.map(b => [b.title, b.authors[0], b.url]), __asked.filter(u => !u.endsWith('robots.txt')).length])")
     check("its covers are fetched through the app", page.locator(".found img").first.get_attribute("src").startswith("/pic?u=https%3A%2F%2Fstandardebooks.org%2Fimages"))
     check("Standard Ebooks is read from its list pages only " + got, '"Tale Number 1","Ann Writer","https://standardebooks.org/ebooks/ann-writer/tale-1/downloads/ann-writer_tale-1.epub"' in got and got.endswith(',2]'))
+    page.evaluate("""localStorage.removeItem('vq-rest-standardebooks.org'); PACE.gap = 0; PACE.refusals = 6;
+      Admin.fetch = id => setTimeout(() => onApi(id, 0, 'The website sent a web page instead of the book: Please wait'), 5);
+      const z = n => ({ key: 'web-p' + n, web: true, url: 'https://standardebooks.org/ebooks/a/p' + n + '/downloads/a_p' + n + '.epub', ext: 'epub', rights: 'public-domain', title: 'Page ' + n, authors: [], subjects: [], language: '', year: '', cover: '', description: '', note: '' });
+      web_.list = [z(1), z(2), z(3)]; web_.picked.clear(); web_.list.forEach(b => web_.picked.set(b.key, b)); tab = 'web'; render(); takeBooks(true)""")
+    page.wait_for_timeout(2000)
+    check("web pages instead of books stop the run and say why", page.evaluate("web_.picked.size === 2 && web_.note.includes('Please wait')"))
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)

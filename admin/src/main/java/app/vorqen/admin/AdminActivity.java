@@ -25,6 +25,8 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -333,6 +335,16 @@ public class AdminActivity extends Activity {
                             String retry = String.valueOf(c.getHeaderField("Retry-After"));
                             throw new IOException("The website answered with error " + status + (retry.matches("\\d{1,5}") ? " wait " + retry : ""));
                         }
+                        // Some sites answer with a "your download has started" page that leads on to the file.
+                        if (String.valueOf(c.getContentType()).startsWith("text/html")) {
+                            String text = start(c.getInputStream());
+                            Matcher next = Pattern.compile("(?i)http-equiv=[\"']refresh[\"'][^>]*?url=([^\"'>]+)").matcher(text);
+                            URL onward = next.find() ? new URL(url, next.group(1).replace("&amp;", "&")) : null;
+                            if (onward != null && !onward.equals(url)) { url = onward; c.disconnect(); continue; }
+                            Matcher title = Pattern.compile("(?is)<title>(.*?)</title>").matcher(text);
+                            String said = title.find() ? title.group(1).trim() : "no title";
+                            throw new IOException("The website sent a web page instead of the book: " + said.substring(0, Math.min(80, said.length())));
+                        }
                         long total = c.getContentLengthLong();
                         int[] shown = {-1};
                         JSONObject got = keep(c.getInputStream(), "The book", ext, done -> {
@@ -474,6 +486,16 @@ public class AdminActivity extends Activity {
         String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
         if (!ext.matches("epub|pdf|txt")) throw new IOException(name + ": only EPUB, PDF and TXT");
         try (InputStream in = getContentResolver().openInputStream(uri)) { return keep(in, name, ext, null); }
+    }
+
+    /** The first part of a web page, enough to see where it leads. */
+    private static String start(InputStream source) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream in = source) {
+            byte[] buf = new byte[8192];
+            for (int n; out.size() < 200_000 && (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        }
+        return out.toString("UTF-8");
     }
 
     private JSONObject keep(InputStream source, String name, String ext, java.util.function.LongConsumer progress) throws Exception {

@@ -241,7 +241,7 @@ async function takeBooks(now) {
   begin('Downloading…');
   let gap = PACE.gap;
   const ready = [], failed = [];
-  let waiting = 0, refusals = 0, last = 0, i = 0;
+  let waiting = 0, refusals = 0, pages = 0, last = 0, i = 0, blocked = '';
   // What has arrived goes into the app while the rest is still coming.
   const flush = async () => {
     const batch = ready.splice(0);
@@ -265,7 +265,7 @@ async function takeBooks(now) {
       last = Date.now();
       note(text, Math.round(i * 100 / books.length));
       const got = await call(id => Admin.fetch(id, url.href, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
-      refusals = 0;
+      refusals = pages = 0;
       if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) Admin.discard(got.id);
       else {
         const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
@@ -281,6 +281,8 @@ async function takeBooks(now) {
         try { rest(new URL(b.ia ? 'https://archive.org' : b.url).host, seconds); } catch { /* no address to remember */ }
         continue;
       }
+      // Two pages in a row instead of books: asking for more would only annoy the site.
+      if (/web page instead/.test(e.message) && ++pages >= 2) { blocked = e.message; break; }
       failed.push(`${b.title}: ${e.message}`);
     }
     i++;
@@ -295,7 +297,7 @@ async function takeBooks(now) {
   if (failed.length) toast(failed[0] + (failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''));
   else if (waiting) toast('Added to Waiting. Check them and choose why you may share them.');
   if (remaining.length) {
-    web_.note = `${remaining.length} ${remaining.length === 1 ? 'book is' : 'books are'} still ticked. ${stopped ? 'You stopped the download.' : 'The website kept refusing downloads (error 429). Try again later.'}`;
+    web_.note = `${remaining.length} ${remaining.length === 1 ? 'book is' : 'books are'} still ticked. ${stopped ? 'You stopped the download.' : blocked ? blocked + '.' : 'The website kept refusing downloads (error 429). Try again later.'}`;
     tab = 'web'; render();
   }
 }
