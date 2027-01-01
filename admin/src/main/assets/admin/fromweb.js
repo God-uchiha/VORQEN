@@ -220,6 +220,23 @@ async function pause(ms, text) {
   }
 }
 
+// When a site asks for a person, the owner fetches the book: its page opens in the built-in browser, the owner
+// passes the check and taps download, and the app publishes it and moves to the next. Nothing is tapped for them.
+let getting = [];
+const seBook_ = b => /^https:\/\/standardebooks\.org\/ebooks\/.+\/downloads\//.test(b.url || '');
+function getNext() { if (getting.length) Admin.getBook(getting[0].url.replace(/\/downloads\/[^/]+$/, '')); }
+async function gotBooks(added) {
+  const b = getting[0], d = b && added.find(x => titleKey(x.title) === titleKey(b.title));
+  if (!d) return;
+  getting.shift();
+  web_.picked.delete(b.key);
+  if (d.rights) await publish([d]);
+  tab = 'web';
+  web_.note = getting.length ? `${getting.length} more to get.` : '';
+  render();
+  if (!document.hidden) getNext();
+}
+
 // Publishes the ticked books. Archive books are files, so they are downloaded first.
 async function takeBooks(now) {
   const ticked = [...web_.picked.values()].filter(b => !inApp(b));
@@ -282,6 +299,7 @@ async function takeBooks(now) {
         continue;
       }
       // Two pages in a row instead of books: asking for more would only annoy the site.
+      if (seBook_(b) && /Human Verification/i.test(e.message)) { blocked = 'check'; break; }
       if (/web page instead/.test(e.message) && ++pages >= 2) { blocked = e.message; break; }
       failed.push(`${b.title}: ${e.message}`);
     }
@@ -298,7 +316,13 @@ async function takeBooks(now) {
   else if (waiting) toast('Added to Waiting. Check them and choose why you may share them.');
   if (remaining.length) {
     web_.note = `${remaining.length} ${remaining.length === 1 ? 'book is' : 'books are'} still ticked. ${stopped ? 'You stopped the download.' : blocked ? blocked + '.' : 'The website kept refusing downloads (error 429). Try again later.'}`;
-    tab = 'web'; render();
+    tab = 'web';
+    if (blocked === 'check') {
+      getting = remaining.filter(seBook_);
+      web_.note = 'The website wants to check you are a person. Pass the check and tap download for each book; the app publishes it and opens the next.';
+    }
+    render();
+    if (blocked === 'check' && !document.hidden) getNext();
   }
 }
 
@@ -358,10 +382,12 @@ function webScreen() {
     web_.loading ? h('p', { class: 'muted', id: 'web-load' }, web_.site === 'gut' && !catalogs.gut ? 'Getting the book list (first time only takes longest)…' : 'Looking…') : null,
     !web_.list.length ? h('p', { class: 'muted' }, 'Pick a library and tap Find books. Only reading books are listed, and books you have added never come back.') : null,
     web_.note ? h('p', { class: 'bad' }, web_.note) : null,
+    getting.length ? h('button', { class: 'primary wide', onclick: getNext }, `Get next: ${getting[0].title}`) : null,
     web_.list.length && !web_.loading ? [h('div', { class: 'two' },
       h('button', { disabled: !out.length, onclick: () => { out.forEach(b => all ? web_.picked.delete(b.key) : web_.picked.set(b.key, b)); render(); } }, all ? 'Untick these' : `Tick these ${out.length}`),
       h('button', { onclick: shuffleBooks }, '🔀 Shuffle')), publish_, wait_] : null,
     out.map(b => h('label', { class: 'card found' },
       h('input', { type: 'checkbox', class: 'tick', checked: web_.picked.has(b.key), onchange: e => { e.target.checked ? web_.picked.set(b.key, b) : web_.picked.delete(b.key); count(); } }),
-      head({ ...b, cover: thumb(b.cover) }, [b.authors.join(', '), b.year, b.language.toUpperCase()].filter(Boolean).join(' · '))))];
+      head({ ...b, cover: thumb(b.cover) }, [b.authors.join(', '), b.year, b.language.toUpperCase()].filter(Boolean).join(' · ')),
+      seBook_(b) ? h('button', { onclick: e => { e.preventDefault(); getting = [b]; getNext(); } }, 'Get') : null))];
 }

@@ -264,6 +264,7 @@ window.onPicked = async files => {
   queue.push(...files);
   if (reading) return;
   reading = true;
+  const added = [];
   tab = 'add'; // new files show up where they land
   begin('Reading the books…');
   let done = 0;
@@ -282,12 +283,14 @@ window.onPicked = async files => {
     const d = await describe(f);
     if (twin(d)) d.info = 'This book is already in the app, so it will not be published again.';
     drafts.push(d);
+    added.push(d);
     save();
   }
   queue.splice(0).forEach(f => Admin.discard(f.id));
   reading = false;
   if (drafts.length === 1) open.add(drafts[0].id);
   end();
+  await gotBooks(added);
 };
 
 const ready = d => d.title.trim() && d.rights;

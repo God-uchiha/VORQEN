@@ -257,6 +257,14 @@ with sync_playwright() as p:
       web_.list = [z(1), z(2), z(3)]; web_.picked.clear(); web_.list.forEach(b => web_.picked.set(b.key, b)); tab = 'web'; render(); takeBooks(true)""")
     page.wait_for_timeout(2000)
     check("web pages instead of books stop the run and say why", page.evaluate("web_.picked.size === 2 && web_.note.includes('Please wait')"))
+    page.evaluate("""PACE.gap = 0; window.__got = []; Admin.getBook = u => __got.push(u);
+      Admin.fetch = id => setTimeout(() => onApi(id, 0, 'The website sent a web page instead of the book: Human Verification'), 5);
+      const y = n => ({ key: 'web-h' + n, web: true, url: 'https://standardebooks.org/ebooks/a/h' + n + '/downloads/a_h' + n + '.epub', ext: 'epub', rights: 'public-domain', title: 'Check ' + n, authors: [], subjects: [], language: '', year: '', cover: '', description: '', note: '' });
+      web_.list = [y(1), y(2)]; web_.picked.clear(); web_.list.forEach(b => web_.picked.set(b.key, b)); tab = 'web'; render(); takeBooks(true)""")
+    page.wait_for_timeout(1500)
+    check("a human check opens the book page for the owner", page.evaluate("__got.join() === 'https://standardebooks.org/ebooks/a/h1' && web_.picked.size === 2"))
+    page.evaluate("gotBooks([{ title: 'Check 1', rights: '' }])"); page.wait_for_timeout(500)
+    check("after the owner's download the next page opens", page.evaluate("__got.at(-1) === 'https://standardebooks.org/ebooks/a/h2' && web_.picked.size === 1"))
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)

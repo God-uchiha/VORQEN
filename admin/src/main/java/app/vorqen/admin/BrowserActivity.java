@@ -94,6 +94,11 @@ public class BrowserActivity extends Activity {
             if (open.isEmpty()) open(last);
             else for (String url : open.split("\n")) open(url);
             if (at >= 0 && at < tabs.size()) show(tabs.get(at));
+            String book = getIntent().getStringExtra("book");
+            if (book != null) {
+                web.loadUrl(book);
+                say("If asked, verify you are human. Then tap the Compatible EPUB download.");
+            }
         };
         // Closed while private: what that session left behind is cleared first.
         if (kept.getBoolean(" private", false)) {
@@ -451,6 +456,11 @@ public class BrowserActivity extends Activity {
                 // One folder per download, so the book keeps its own name.
                 File folder = new File(store, part.getName().replace(".part", ""));
                 if (!folder.mkdirs() || !part.renameTo(new File(folder, named))) throw new IOException("Could not save the book");
+                if (getIntent().hasExtra("book")) { // opened for this one book: hand it straight back
+                    File inbox = new File(getFilesDir(), "inbox");
+                    inbox.mkdirs();
+                    if (folder.renameTo(new File(inbox, folder.getName()))) { say(named + " downloaded"); runOnUiThread(this::finish); return; }
+                }
                 say(named + " saved. Open ⋮ then Downloads to add it to Waiting");
             } catch (Exception e) {
                 part.delete();

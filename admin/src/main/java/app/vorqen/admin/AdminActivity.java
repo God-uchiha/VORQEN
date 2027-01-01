@@ -373,6 +373,11 @@ public class AdminActivity extends Activity {
             }).start();
         }
 
+        /** Opens one book's page so the owner can pass any check and tap download. */
+        @JavascriptInterface public void getBook(String page) {
+            if (!page.startsWith("https://standardebooks.org/ebooks/")) return;
+            runOnUiThread(() -> startActivity(new Intent(AdminActivity.this, BrowserActivity.class).putExtra("book", page)));
+        }
         @JavascriptInterface public void browser() {
             runOnUiThread(() -> startActivity(new Intent(AdminActivity.this, BrowserActivity.class)));
         }
