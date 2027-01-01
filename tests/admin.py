@@ -249,6 +249,7 @@ with sync_playwright() as p:
       __asked = []; tab = 'web'; web_.size = 20; web_.text = 'https://standardebooks.org/ebooks'; render()""")
     page.click("text=Find books"); page.wait_for_selector(".found", timeout=20000); page.wait_for_timeout(500)
     got = page.evaluate("JSON.stringify([web_.list.map(b => [b.title, b.authors[0], b.url]), __asked.filter(u => !u.endsWith('robots.txt')).length])")
+    check("its covers are fetched through the app", page.locator(".found img").first.get_attribute("src").startswith("/pic?u=https%3A%2F%2Fstandardebooks.org%2Fimages"))
     check("Standard Ebooks is read from its list pages only " + got, '"Tale Number 1","Ann Writer","https://standardebooks.org/ebooks/ann-writer/tale-1/downloads/ann-writer_tale-1.epub"' in got and got.endswith(',2]'))
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))

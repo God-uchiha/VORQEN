@@ -69,6 +69,7 @@ public class AdminActivity extends Activity {
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
+            if (path.equals("pic")) return picture(url.getQueryParameter("u"));
             if (path.matches("catalog/gutenberg\\.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), path.substring(8))));
             if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));
             String mime = path.endsWith(".bcmap") ? "application/octet-stream" : path.endsWith(".js") || path.endsWith(".mjs") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
@@ -76,6 +77,20 @@ public class AdminActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Standard Ebooks covers do not load straight into the page, so the app fetches them. Runs off the main thread. */
+    private static WebResourceResponse picture(String address) throws IOException {
+        URL u = new URL(address);
+        if (!"https".equals(u.getProtocol()) || !"standardebooks.org".equals(u.getHost()) || !u.getPath().startsWith("/images/covers/"))
+            throw new IOException("Not a cover");
+        HttpURLConnection c = (HttpURLConnection) u.openConnection();
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        c.setRequestProperty("User-Agent", "VORQEN-Admin");
+        if (c.getResponseCode() != 200) { c.disconnect(); throw new IOException("No picture"); }
+        return new WebResourceResponse(c.getContentType(), null, c.getInputStream());
     }
 
     private File local(String id) throws IOException {

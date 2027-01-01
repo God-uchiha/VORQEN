@@ -328,6 +328,8 @@ function autoCard() {
     h('button', { class: 'primary wide', disabled: !!busy, onclick: autoAdd }, 'Add to app now'));
 }
 
+const thumb = c => c?.startsWith('https://standardebooks.org/images/covers/') ? '/pic?u=' + encodeURIComponent(c) : c;
+
 function webScreen() {
   const box = h('input', { type: 'search', placeholder: 'Paste any website, or type a book or topic', value: web_.text, oninput: e => { web_.text = e.target.value; } });
   const { out } = page();
@@ -355,5 +357,5 @@ function webScreen() {
       h('button', { onclick: shuffleBooks }, '🔀 Shuffle')), publish_, wait_] : null,
     out.map(b => h('label', { class: 'card found' },
       h('input', { type: 'checkbox', class: 'tick', checked: web_.picked.has(b.key), onchange: e => { e.target.checked ? web_.picked.set(b.key, b) : web_.picked.delete(b.key); count(); } }),
-      head(b, [b.authors.join(', '), b.year, b.language.toUpperCase()].filter(Boolean).join(' · '))))];
+      head({ ...b, cover: thumb(b.cover) }, [b.authors.join(', '), b.year, b.language.toUpperCase()].filter(Boolean).join(' · '))))];
 }
