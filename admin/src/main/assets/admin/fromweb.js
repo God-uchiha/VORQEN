@@ -209,6 +209,17 @@ const startLinks = text => { begin(text); tab = 'web'; render(); };
 const waitingLink = b => ({ id: b.key, link: true, url: b.url, ext: b.ext, size: 0, name: b.title, title: b.title, author: b.authors.join(', '), category: guessCategory(b.subjects, b.title),
   language: lang2(b.language), year: '', isbn: '', publisher: '', description: '', cover: b.cover, rights: b.rights, note: b.note });
 
+// Websites are asked slowly, and a refusal is waited out for as long as the site says.
+const PACE = { gap: 30000, second: 1000, refusals: 6 };
+async function pause(ms, text) {
+  const until = Date.now() + ms;
+  while (!stopping && Date.now() < until) {
+    const s = Math.ceil((until - Date.now()) / 1000);
+    note(`${text} ${s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s'}. Keep the app open.`);
+    await new Promise(r => setTimeout(r, Math.min(PACE.second, until - Date.now())));
+  }
+}
+
 // Publishes the ticked books. Archive books are files, so they are downloaded first.
 async function takeBooks(now) {
   const ticked = [...web_.picked.values()].filter(b => !inApp(b));
@@ -227,43 +238,62 @@ async function takeBooks(now) {
   }
   if (!books.length) return;
   begin('Downloading…');
-  const added = [], failed = [];
-  let last = 0, refused = '';
-  for (const [i, b] of books.entries()) {
-    if (stopping) break;
-    const text = `Downloading ${i + 1} of ${books.length}: ${b.title}`;
-    note(text, Math.round(i * 100 / books.length));
+  const ready = [], failed = [];
+  let waiting = 0, refusals = 0, last = 0, i = 0;
+  // What has arrived goes into the app while the rest is still coming.
+  const flush = async () => {
+    const batch = ready.splice(0);
+    if (!batch.length) return;
+    await publish(batch);
+    if (!stopping) begin('Downloading…');
+  };
+  while (i < books.length && !stopping) {
+    const b = books[i], text = `Downloading ${i + 1} of ${books.length}: ${b.title}`;
     try {
-      // Libraries block apps that hurry, so there is a pause between books.
-      // Counted from the last start, so time already spent downloading is not waited twice.
-      await new Promise(r => setTimeout(r, Math.max(0, last + 2000 - Date.now())));
-      last = Date.now();
-      const file = b.ia ? await iaFile(b) : b;
+      const file = b.ia ? await iaFile(b) : { ...b };
+      const url = new URL(file.url);
+      // Standard Ebooks serves the file itself only with this mark on its download link.
+      if (url.host === 'standardebooks.org' && /\.epub$/i.test(url.pathname)) url.searchParams.set('source', 'download');
       // A site that asked for a rest is not asked again until the rest is over.
-      const left = restUntil(new URL(file.url).host) - Date.now();
-      if (left > 0) throw new Error(`error 429 wait ${Math.ceil(left / 1000)}`);
-      const got = await call(id => Admin.fetch(id, file.url, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
-      if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) { Admin.discard(got.id); continue; }
-      const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
-      drafts.push(d); added.push(d); save();
+      const left = restUntil(url.host) - Date.now();
+      if (left > 0) { await flush(); await pause(left, `The website asked for a rest. ${books.length - i} to go, starting again in`); continue; }
+      // Counted from the last start, so time already spent downloading is not waited twice.
+      await pause(last + (b.web ? PACE.gap : PACE.gap / 15) - Date.now(), `Next: ${b.title}, in`);
+      if (stopping) break;
+      last = Date.now();
+      note(text, Math.round(i * 100 / books.length));
+      const got = await call(id => Admin.fetch(id, url.href, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
+      refusals = 0;
+      if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) Admin.discard(got.id);
+      else {
+        const d = await describe({ ...got, name: b.title + '.' + got.ext }, b);
+        drafts.push(d); save();
+        if (now && d.rights) ready.push(d); else waiting++;
+      }
     } catch (e) {
       if (/error 429/.test(e.message)) {
-        // Nothing is lost: this book and the rest stay ticked for later.
-        const seconds = +(/wait (\d+)/.exec(e.message)?.[1] || 600);
+        if (++refusals >= PACE.refusals) break;
+        // The same book is tried again once the site's rest is over, longer each time.
+        const seconds = Math.min(3600, +(/wait (\d+)/.exec(e.message)?.[1] || 600) * refusals);
         try { rest(new URL(b.ia ? 'https://archive.org' : b.url).host, seconds); } catch { /* no address to remember */ }
-        books.slice(i).forEach(x => web_.picked.set(x.key, x));
-        refused = `The website is refusing downloads for now (error 429). ${books.length - i} ${books.length - i === 1 ? 'book is' : 'books are'} still ticked. Try again in about ${Math.ceil(seconds / 60)} min.`;
-        break;
+        continue;
       }
       failed.push(`${b.title}: ${e.message}`);
     }
+    i++;
+    if (ready.length >= 5) await flush();
   }
+  // Nothing is lost: whatever was not taken stays ticked.
+  const remaining = books.slice(i), stopped = stopping;
+  remaining.forEach(x => web_.picked.set(x.key, x));
+  if (ready.length) await publish(ready.splice(0));
   end();
   if (failed.length) toast(failed[0] + (failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''));
-  const sure = now ? added.filter(d => d.rights) : [];
-  if (sure.length && !stopping) await publish(sure);
-  else if (added.length) toast('Added to Waiting. Check them and choose why you may share them.');
-  if (refused) { web_.note = refused; tab = 'web'; render(); }
+  else if (waiting) toast('Added to Waiting. Check them and choose why you may share them.');
+  if (remaining.length) {
+    web_.note = `${remaining.length} ${remaining.length === 1 ? 'book is' : 'books are'} still ticked. ${stopped ? 'You stopped the download.' : 'The website kept refusing downloads (error 429). Try again later.'}`;
+    tab = 'web'; render();
+  }
 }
 
 function webScreen() {

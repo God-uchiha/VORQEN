@@ -263,6 +263,12 @@ const Reader = (() => {
   async function open(id) {
     const book = await Store.get('books', id);
     if (!book?.ext) return toast('Download this book first');
+    if (native() && book.file?.url && !JSON.parse(native().downloads()).some(d => d.key === id && d.status === 'done')) {
+      if (!navigator.onLine) return toast('You are offline. Download this book to read it without internet.');
+      toast('Opening the book…');
+      const r = await fetch(`/online/${encodeURIComponent(id)}?ext=${book.file.ext}&u=${encodeURIComponent(book.file.url)}`).catch(() => null);
+      if (!r?.ok) return toast('Could not open it online. Check your connection, or download it.');
+    }
     const root = $('#reader');
     const content = h('article', { id: 'content' }), scroller = h('div', { id: 'scroller' }, content);
     const icon = (label, text, fn) => h('button', { 'aria-label': label, title: label, onclick: fn }, text);

@@ -104,6 +104,10 @@ public class MainActivity extends Activity {
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
+            if (path.startsWith("online/")) { // runs off the main thread, so it may use the network
+                books.online(path.substring(7), url.getQueryParameter("u"), url.getQueryParameter("ext"));
+                return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[]{'o', 'k'}));
+            }
             if (path.startsWith("files/")) {
                 File f = books.file(path.substring(6));
                 if (f == null) return missing();

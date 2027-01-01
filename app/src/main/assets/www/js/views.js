@@ -336,7 +336,13 @@ const App = (() => {
         clearTimeout(sheet._poll);
         if (dl.status !== 'paused') sheet._poll = setTimeout(() => { if (!sheet.hidden && sheet.dataset.id === book.id) paint(); }, 800);
       }
-      else if (book.file) actions.append(h('button', { class: 'primary', onclick: () => download(book).then(() => paint()) }, `Download ${book.file.ext.toUpperCase()}${book.file.size ? ' · ' + fmtBytes(book.file.size) : ''}`));
+      else if (book.file) actions.append(h('button', { class: native() ? '' : 'primary', onclick: () => download(book).then(() => paint()) }, `Download ${book.file.ext.toUpperCase()}${book.file.size ? ' · ' + fmtBytes(book.file.size) : ''}`));
+      // With a connection a book can be read straight away; downloading is for offline.
+      if (native() && book.file && dl?.status !== 'done') actions.prepend(h('button', { class: 'primary', onclick: async () => {
+        const s = await Store.upsertBook(book);
+        await Store.put('books', { ...book, ...s, file: book.file, ext: book.file.ext });
+        closeSheet(); Reader.open(book.id);
+      } }, saved?.progress ? 'Continue reading online' : 'Read online'));
       if (book.source === 'shelf' && book.files?.length > 1) actions.append(formats(book, () => paint(), sheet));
       else if (book.files?.length > 1 && !dl) actions.append(...book.files.filter(f => f.ext !== book.file.ext).map(f => h('button', { onclick: () => download({ ...book, file: f }).then(() => paint()) }, `Download as ${f.ext.toUpperCase()}`)));
       if (!book.file && loading) actions.append(h('button', { class: 'primary', disabled: true }, 'Checking availability…'));

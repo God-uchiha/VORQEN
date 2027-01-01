@@ -37,6 +37,9 @@ class Books {
         prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
         dir = new File(c.getExternalFilesDir(null), "books");
         dir.mkdirs();
+        // Books opened for reading online are temporary: they go when the app starts afresh.
+        File[] old = onlineDir().listFiles();
+        if (old != null) for (File f : old) f.delete();
         ConnectivityManager net = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
         net.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network n) { resumeWaiting(); }
@@ -81,12 +84,40 @@ class Books {
     private File target(String key, String ext) { return new File(dir, key + "." + ext); }
     private File partial(String key) { return new File(dir, key + ".part"); }
 
+    private File onlineDir() { return new File(context.getCacheDir(), "online"); }
+
+    /** Fetches a book into temporary storage, to be read without adding it to Downloads. */
+    File online(String key, String url, String ext) throws IOException {
+        if (!safeKey(key) || !safeExt(ext) || url == null || !trusted(url)) throw new IOException("Not allowed");
+        File folder = onlineDir(), done = new File(folder, key + "." + ext);
+        if (done.isFile()) return done;
+        folder.mkdirs();
+        File part = File.createTempFile("book", ".part", folder);
+        try {
+            Transfer.fetch(url, part, Books::trusted, new Transfer.Progress() {
+                @Override public boolean cancelled() { return false; }
+                @Override public void update(long got, long total) {}
+            });
+            if (!looksRight(part, ext) || !part.renameTo(done)) throw new IOException("Not a readable book");
+        } finally {
+            part.delete();
+        }
+        return done;
+    }
+
     /** The finished file for a key, or null. */
     File file(String key) {
-        JSONObject e = safeKey(key) ? entry(key) : null;
-        if (e == null || !"done".equals(e.optString("status"))) return null;
-        File f = target(key, e.optString("ext"));
-        return f.isFile() ? f : null;
+        if (!safeKey(key)) return null;
+        JSONObject e = entry(key);
+        if (e != null && "done".equals(e.optString("status"))) {
+            File f = target(key, e.optString("ext"));
+            if (f.isFile()) return f;
+        }
+        for (String ext : new String[]{"epub", "pdf", "txt"}) {
+            File f = new File(onlineDir(), key + "." + ext);
+            if (f.isFile()) return f;
+        }
+        return null;
     }
 
     synchronized String download(String key, String url, String title, String ext, String md5) {

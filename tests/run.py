@@ -195,12 +195,21 @@ with sync_playwright() as p:
     page.wait_for_timeout(300)
     page.evaluate("""(async () => { const [b] = await Catalog.shelf(); const f = ext => ({ ext, size: 9, url: b.file.url.replace(/epub$/, ext), md5: 'a'.repeat(64) });
       __dl.length = 0; Catalog.shelf = async () => [{ ...b, id: 'vq-3', file: f('pdf'), files: [f('pdf'), f('epub'), f('txt')] }]; App.detail({ ...b, id: 'vq-3' }) })()""")
-    page.wait_for_selector(".formats button"); page.click("#sheet button.primary"); page.click(".formats button:has-text('Download EPUB')")
+    page.wait_for_selector(".formats button"); page.click("#sheet button:has-text('Download PDF')"); page.click(".formats button:has-text('Download EPUB')")
     page.wait_for_timeout(400)
     check("each format downloads on its own", page.evaluate("__dl.map(d => d.key + ':' + d.ext).join()") == "vq-3:pdf,vq-3.epub:epub" and page.is_visible(".formats button:has-text('Download TXT')"))
     page.reload(); page.wait_for_timeout(2500)
     got = page.evaluate("""(async () => { await Store.put('cache', { id: 'https://api.github.com/repos/God-uchiha/VORQEN/contents/shelf.json?ref=main', at: Date.now(), data: { books: [{ id: 'vq-gut-2', sha256: 'gut-2', ext: 'epub', url: 'https://www.gutenberg.org/ebooks/2.epub3.images', title: 'Linked', cover: 'https://www.gutenberg.org/cache/epub/2/pg2.cover.medium.jpg', rights: 'public-domain' }, { id: 'x', sha256: 'x', ext: 'epub', url: 'https://evil.example/a.epub', title: 'Bad' }] } }); const l = await Catalog.shelf(); return JSON.stringify([l.map(b => b.title), l[0].file.md5, l[0].files[0].md5, !!l[0].cover]) })()""")
     check("a linked Gutenberg book is listed and needs no checksum " + got, got == '[["Linked"],"","",true]')
+    page.evaluate("""(async () => { __dl.length = 0; const b = { id: 'vq-on', source: 'shelf', title: 'Online', authors: [], subjects: [], file: { ext: 'txt', url: 'https://github.com/God-uchiha/VORQEN/releases/download/shelf/x.txt' }, access: 'shelf' };
+      await Store.put('books', { ...b, collections: [], ext: 'txt' }); Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); await Reader.open('vq-on') })()""")
+    check("offline, a book that is not downloaded asks to be downloaded", page.locator("#toast").inner_text().startswith("You are offline") and not page.is_visible("#reader"))
+    asked = []
+    page.route("**/online/**", lambda r: (asked.append(r.request.url), r.fulfill(body="ok")))
+    page.route("**/files/vq-on", lambda r: r.fulfill(body="Once upon a time there was a book."))
+    page.evaluate("(async () => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); await Reader.open('vq-on') })()")
+    page.wait_for_timeout(800)
+    check("online, it opens without being added to downloads", len(asked) == 1 and page.is_visible("#reader") and page.evaluate("__dl.length") == 0)
     check("no page errors: " + "; ".join(errors), not errors)
     browser.close()
 print("FAILURES:", failed)
