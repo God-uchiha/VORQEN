@@ -291,12 +291,16 @@ with sync_playwright() as p:
         {"name": "e-nesbit_the-test-book", "description": "Epub source for the Standard Ebooks edition of The Test Book, by E. Nesbit"},
         {"name": "jane-doe_other-tale_john-roe", "description": "Epub source for the Standard Ebooks edition of Other Tale, by Jane Doe. Translated by John Roe"},
         {"name": "tools", "description": "The Standard Ebooks toolset"}]))
+    page.route("https://raw.githubusercontent.com/standardebooks/**", lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"}, content_type="text/plain", body='<svg xmlns="http://www.w3.org/2000/svg" width="140" height="210"><rect width="140" height="210" fill="red"/></svg>'))
     page.evaluate("""localStorage.removeItem('vq-se'); PACE.gap = 0; holding = false; busy = null; getting = [];
       window.__sources = []; Admin.source = (id, repo) => { __sources.push(repo); setTimeout(() => onApi(id, 200, JSON.stringify({ id: String(__sources.length).repeat(64), name: 'The book', ext: 'epub', size: 900 })), 5) };
       tab = 'web'; web_.note = ''; render()""")
     page.click("text=Standard Ebooks with covers"); page.wait_for_selector(".found", timeout=20000)
     got = page.evaluate("JSON.stringify(web_.list.map(b => [b.title, b.authors[0]]))")
     check("the Standard Ebooks list has books only " + got, got == '[["The Test Book","E. Nesbit"],["Other Tale","Jane Doe"]]')
+    page.wait_for_timeout(1500)
+    page.locator(".found").last.scroll_into_view_if_needed(); page.wait_for_timeout(1500)
+    check("the list shows each book's cover", page.locator(".found img").count() == 2 and page.evaluate("[...document.querySelectorAll('.found img')].every(i => i.naturalWidth > 0)"))
     page.evaluate("web_.list.forEach(b => web_.picked.set(b.key, b)); takeBooks(true)"); page.wait_for_timeout(5000)
     got = page.evaluate("JSON.stringify([__sources, __shelf.books.filter(b => /Test Book|Other Tale/.test(b.title)).map(b => b.title).sort(), web_.picked.size])")
     check("ticked books are fetched from their source and published " + got, got == '[["e-nesbit_the-test-book","jane-doe_other-tale_john-roe"],["Other Tale","The Test Book"],0]')

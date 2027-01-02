@@ -394,6 +394,27 @@ function autoCard() {
 
 const thumb = c => c?.startsWith('https://standardebooks.org/images/covers/') ? '/pic?u=' + encodeURIComponent(c) : c;
 
+// A Standard Ebooks cover in the list, fetched only once its card is near the screen.
+const seArt = new Map();
+const seSeen = new IntersectionObserver(all => all.filter(x => x.isIntersecting).forEach(async ({ target }) => {
+  seSeen.unobserve(target);
+  const repo = target.dataset.se;
+  try {
+    if (!seArt.has(repo)) {
+      const r = await fetch(`https://raw.githubusercontent.com/standardebooks/${repo}/HEAD/src/epub/images/cover.svg`, { signal: AbortSignal.timeout(45000) });
+      if (!r.ok) return;
+      // Sent as plain text, so it is told it is a picture.
+      seArt.set(repo, URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'image/svg+xml' })));
+    }
+    target.replaceWith(h('img', { src: seArt.get(repo), alt: '' }));
+  } catch { /* the card keeps its blank space */ }
+}), { rootMargin: '300px' });
+function sePicture(card, b) {
+  const blank = card.querySelector('.blank');
+  if (b.se && blank) { blank.dataset.se = b.se; seSeen.observe(blank); }
+  return card;
+}
+
 function webScreen() {
   const box = h('input', { type: 'search', placeholder: 'Paste any website, or type a book or topic', value: web_.text, oninput: e => { web_.text = e.target.value; } });
   const { out } = page();
@@ -421,8 +442,8 @@ function webScreen() {
     web_.list.length && !web_.loading ? [h('div', { class: 'two' },
       h('button', { disabled: !out.length, onclick: () => { out.forEach(b => all ? web_.picked.delete(b.key) : web_.picked.set(b.key, b)); render(); } }, all ? 'Untick these' : `Tick these ${out.length}`),
       h('button', { onclick: shuffleBooks }, '🔀 Shuffle')), publish_, wait_] : null,
-    out.map(b => h('label', { class: 'card found' },
+    out.map(b => sePicture(h('label', { class: 'card found' },
       h('input', { type: 'checkbox', class: 'tick', checked: web_.picked.has(b.key), onchange: e => { e.target.checked ? web_.picked.set(b.key, b) : web_.picked.delete(b.key); count(); } }),
       head({ ...b, cover: thumb(b.cover) }, [b.authors.join(', '), b.year, b.language.toUpperCase()].filter(Boolean).join(' · ')),
-      seBook_(b) ? h('button', { onclick: e => { e.preventDefault(); getting = [b]; getNext(); } }, 'Get') : null))];
+      seBook_(b) ? h('button', { onclick: e => { e.preventDefault(); getting = [b]; getNext(); } }, 'Get') : null), b))];
 }
