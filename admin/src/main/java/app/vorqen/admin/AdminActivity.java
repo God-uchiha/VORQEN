@@ -419,12 +419,23 @@ public class AdminActivity extends Activity {
         /** Hands over the books the built-in browser downloaded. */
         @JavascriptInterface public void collect() { new Thread(AdminActivity.this::takeInbox).start(); }
 
+        @JavascriptInterface public void pickZip() {
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed"}), 1);
+                } catch (ActivityNotFoundException e) {
+                    js("onPickError('No file picker on this phone')");
+                }
+            });
+        }
+
         @JavascriptInterface public void pick() {
             runOnUiThread(() -> {
                 try {
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf", "text/plain", "application/zip", "application/x-zip-compressed"}), 1);
+                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf", "text/plain"}), 1);
                 } catch (ActivityNotFoundException e) {
                     js("onPickError('No file picker on this phone')");
                 }
@@ -555,7 +566,7 @@ public class AdminActivity extends Activity {
         java.util.Set<String> done = new java.util.HashSet<>(seen.getStringSet(name, new java.util.HashSet<>()));
         int before = done.size();
         ZipBooks.Result r = ZipBooks.read(source, done, 200, (file, ext, data) -> {
-            got.put(keep(data, file, ext, null));
+            got.put(keep(data, file, ext, null).put("bulk", true));
             js("window.onCopying&&onCopying(" + got.length() + "," + got.length() + ")");
         });
         if (r.more) seen.edit().putStringSet(name, done).apply();

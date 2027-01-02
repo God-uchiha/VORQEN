@@ -449,7 +449,7 @@ public class BrowserActivity extends Activity {
                         byte[] buf = new byte[65536];
                         long size = 0;
                         for (int n; (n = in.read(buf)) > 0; ) {
-                            if ((size += n) > 1_000_000_000L) throw new IOException("The book is over 1 GB");
+                            if ((size += n) > (ext.equals("zip") ? 5L << 30 : 1_000_000_000L)) throw new IOException("The file is too large");
                             out.write(buf, 0, n);
                         }
                     }

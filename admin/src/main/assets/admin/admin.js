@@ -208,7 +208,7 @@ async function describe(file, info) {
     Object.assign(d, { fromName: false, title: info.title, author: info.authors.join(', '), language: lang2(info.language) || d.language, year: info.year || d.year,
       description: info.description || d.description, category: guessCategory(info.subjects, info.title) || d.category, rights: info.rights || d.rights, note: info.note || d.note,
       info: info.rights ? '' : 'From the Internet Archive. Check the book really is this old, then choose why you may share it.' });
-  } else await lookUp(d);
+  } else if (!file.bulk) await lookUp(d); // looking each one up online is what made big imports crawl
   if (file.ext === 'pdf' && file.size < 80e6) try {
     const art = await Convert.covers(new Uint8Array(await (await fetch('/files/' + file.id)).arrayBuffer()));
     // The pages of this very file beat a picture found online.
@@ -261,6 +261,7 @@ const twin = d => shelf.find(s => s.sha256 !== d.id && sameBook(s, asBook(d)));
 const queue = [];
 let reading = false;
 window.onPicked = async files => {
+  if (files.length > 10) files.forEach(f => f.bulk = true);
   queue.push(...files);
   if (reading) return;
   reading = true;
@@ -561,7 +562,8 @@ function render() {
   fill(view, h('h1', {}, 'VORQEN Admin'),
     h('div', { class: 'stats' }, [[shelf.length, 'published'], [drafts.length, 'waiting'], [count, 'categories']].map(([n, l]) => h('div', {}, h('b', {}, String(n)), h('small', {}, l)))),
     busy ? h('div', { class: 'card busy' }, h('p', { id: 'busy-text' }, busy.text), h('progress', { id: 'busy-bar', max: 100, value: busy.part }), h('button', { class: 'wide', onclick: e => { stopping = true; e.target.textContent = 'Stopping after this book…'; } }, 'Stop'))
-      : h('button', { class: 'primary wide', onclick: () => Admin.pick() }, '+ Add books or ZIP files'),
+      : h('div', {}, h('button', { class: 'primary wide', onclick: () => Admin.pick() }, '+ Add books (pick as many as you like)'),
+        h('button', { class: 'primary wide', onclick: () => Admin.pickZip() }, '+ Add ZIP file (up to 5 GB)')),
     h('p', { class: 'muted' }, 'The shelf is public: anyone can download it. Publish only public domain, openly licensed, your own, or permitted books.'),
     h('div', { class: 'row tabs' }, [['add', 'Waiting'], ['web', 'From link'], ['books', 'Published'], ['cats', 'Categories']].map(([t, l]) => h('button', { class: tab === t ? 'primary' : '', onclick: go(t) }, l))),
     tab === 'add' ? waiting_() : tab === 'web' ? webScreen() : tab === 'books' ? published() : categoryScreen(),

@@ -113,8 +113,12 @@ with sync_playwright() as p:
     # a hundred books at once
     page.click("button:has-text('Reject')"); 
     while page.locator(".card.draft").count(): page.click(".card.draft button:has-text('Reject') >> nth=0")
+    check("books and ZIP each have their own button", page.locator("button:has-text('Add books (pick as many as you like)')").count() == 1 and page.locator("button:has-text('Add ZIP file')").count() == 1)
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "openlibrary.org/search" in r.url else None)
     page.evaluate("""onPicked([...Array(120)].map((_, i) => ({ id: i.toString(16).padStart(64, '0'), name: 'Zzz volume ' + i + '.txt', ext: 'txt', size: 900 })))""")
     page.wait_for_selector("text=Publish all ready (0)", timeout=120000)
+    check("a big import does not look every book up online", not asked)
     check("120 books wait, shown 30 at a time", page.locator(".card.draft").count() == 30 and page.is_visible("text=Show more (90 left)"))
     page.wait_for_timeout(600); page.evaluate("drafts = []")
     page.evaluate("refresh()"); page.wait_for_selector("text=Publish all ready (0)")
