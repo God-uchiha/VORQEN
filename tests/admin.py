@@ -291,7 +291,7 @@ with sync_playwright() as p:
         {"name": "e-nesbit_the-test-book", "description": "Epub source for the Standard Ebooks edition of The Test Book, by E. Nesbit"},
         {"name": "jane-doe_other-tale_john-roe", "description": "Epub source for the Standard Ebooks edition of Other Tale, by Jane Doe. Translated by John Roe"},
         {"name": "tools", "description": "The Standard Ebooks toolset"}]))
-    page.route("https://raw.githubusercontent.com/standardebooks/**", lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"}, content_type="text/plain", body='<svg xmlns="http://www.w3.org/2000/svg" width="140" height="210"><rect width="140" height="210" fill="red"/></svg>'))
+    page.route("https://raw.githubusercontent.com/standardebooks/**", lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"}, content_type="text/plain", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 2100"><rect width="1400" height="2100" fill="red"/></svg>'))
     page.evaluate("""localStorage.removeItem('vq-se'); PACE.gap = 0; holding = false; busy = null; getting = [];
       window.__sources = []; Admin.source = (id, repo) => { __sources.push(repo); setTimeout(() => onApi(id, 200, JSON.stringify({ id: String(__sources.length).repeat(64), name: 'The book', ext: 'epub', size: 900 })), 5) };
       tab = 'web'; web_.note = ''; render()""")
@@ -308,6 +308,8 @@ with sync_playwright() as p:
     check("no online lookup slows them down", page.evaluate("Autofill.fill = __fill; __looked.length === 0"))
     page.evaluate("sharp.clear(); changeShelf('t', l => l.map(b => /Test Book/.test(b.title) ? { ...b, publisher: 'Standard Ebooks', cover: 'https://x.example/small.jpg' } : b)).then(n => { shelf = n; tab = 'books'; render() })"); page.wait_for_timeout(800)
     page.click("button:has-text('Sharpen covers (1)')"); page.wait_for_timeout(2000)
+    size = page.evaluate("""(async () => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + __pics[__shelf.books.find(b => /Test Book/.test(b.title)).cover.split('/').pop()]; await i.decode(); return i.naturalWidth + 'x' + i.naturalHeight })()""")
+    check("a cover with no stated size is saved large " + size, size == "840x1260")
     check("old covers can be made sharp", page.evaluate("__shelf.books.find(b => /Test Book/.test(b.title)).cover.includes('/covers/') && !document.body.innerText.includes('Sharpen covers')"))
     page.evaluate("tab = 'web'; web_.source = 'gut'; web_.text = ''; render()")
     page.click("text=Open browser")

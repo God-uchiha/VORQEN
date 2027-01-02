@@ -184,7 +184,8 @@ const drawable = blob => createImageBitmap(blob).catch(() => new Promise((resolv
   img.src = url;
 }));
 async function shrink(blob) {
-  const img = await drawable(blob), from = img.width || 420, tall = img.height || 630, w = Math.min(840, from);
+  const img = await drawable(blob), from = img.width || 420, tall = img.height || 630, // A drawing with no stated size reports a tiny one, but stays sharp at any size.
+    w = /svg/.test(blob.type) ? 840 : Math.min(840, from);
   const c = h('canvas', { width: w, height: Math.round(tall * w / from) });
   const g = c.getContext('2d');
   g.imageSmoothingQuality = 'high';
@@ -518,8 +519,8 @@ async function publish(list) {
 }
 
 // Covers published before were small; Standard Ebooks ones can be made again from their source.
-const sharp = new Set(JSON.parse(localStorage.getItem('vq-sharp') || '[]'));
-function sharpRemember(ids) { ids.forEach(id => sharp.add(id)); try { localStorage.setItem('vq-sharp', JSON.stringify([...sharp])); } catch { /* asked again next time */ } }
+const sharp = new Set(JSON.parse(localStorage.getItem('vq-sharp2') || '[]'));
+function sharpRemember(ids) { ids.forEach(id => sharp.add(id)); try { localStorage.setItem('vq-sharp2', JSON.stringify([...sharp])); } catch { /* asked again next time */ } }
 const blurred = () => shelf.filter(b => b.publisher === 'Standard Ebooks' && !sharp.has(b.sha256));
 async function sharpen() {
   const poor = blurred();
@@ -539,7 +540,7 @@ async function sharpen() {
     });
     const stored_ = await externalise(taken.map(b => ({ sha256: b.sha256, cover: made.get(b.id) })));
     taken.forEach((b, i) => made.set(b.id, stored_[i].cover));
-    if (made.size) await changeMany(`Shelf: ${made.size} sharper covers`, l => l.map(x => made.has(x.id) ? { ...x, cover: made.get(x.id) } : x), `${made.size} covers sharpened`);
+    if (made.size) await changeMany(`Shelf: ${made.size} sharper covers`, l => l.map(x => made.has(x.id) ? { ...x, cover: made.get(x.id), year: undefined } : x), `${made.size} covers sharpened`);
     else toast('No covers could be fetched. Try again later.');
     sharpRemember(taken.map(b => b.sha256));
   } catch (e) { toast(e.message); }
