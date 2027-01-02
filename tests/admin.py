@@ -194,7 +194,7 @@ with sync_playwright() as p:
     page.evaluate("shelf = []; drafts = []; window.__shelf = null; tab = 'web'; web_.size = 10; render()")
     listed = page.evaluate("loadCatalog().then(l => l.map(r => r.id))")
     check("textbooks, grammar, magazines and technical books are left out", not set(listed) & {"901", "902", "903", "904"} and "905" in listed and "132" in listed)
-    check("only two libraries are offered", page.locator("select[aria-label='Library'] option").count() == 2)
+    check("the three libraries are offered", page.locator("select[aria-label='Library'] option").count() == 3)
     page.select_option("select[aria-label='Library']", "gut"); page.wait_for_selector(".found")
     page.evaluate("seen.clear(); web_.text = ''; findBooks()"); page.wait_for_selector(".found")
     one = page.locator(".found b").all_inner_texts(); page.click("text=Shuffle"); two = page.locator(".found b").all_inner_texts()
@@ -286,6 +286,21 @@ with sync_playwright() as p:
     page.evaluate("const d = drafts.find(d => d.id === '7b'.repeat(32)); d.publisher = 'Better Gutenberg'; d.cover = 'x'; waitingArt()"); page.wait_for_timeout(1500)
     check("waiting books get a real cover too", page.evaluate("drafts.find(d => d.id === '7b'.repeat(32)).cover.startsWith('data:image/jpeg;base64,/9j/')"))
     page.evaluate("Autofill.art = __art; drafts = drafts.filter(d => d.id !== '7b'.repeat(32)); tab = 'web'; render()")
+    # Standard Ebooks from its public source: a made-up book, laid out like theirs.
+    page.route("https://api.github.com/**", lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"}, json=[
+        {"name": "e-nesbit_the-test-book", "description": "Epub source for the Standard Ebooks edition of The Test Book, by E. Nesbit"},
+        {"name": "jane-doe_other-tale_john-roe", "description": "Epub source for the Standard Ebooks edition of Other Tale, by Jane Doe. Translated by John Roe"},
+        {"name": "tools", "description": "The Standard Ebooks toolset"}]))
+    page.evaluate("""localStorage.removeItem('vq-se'); PACE.gap = 0; holding = false; busy = null; getting = [];
+      window.__sources = []; Admin.source = (id, repo) => { __sources.push(repo); setTimeout(() => onApi(id, 200, JSON.stringify({ id: String(__sources.length).repeat(64), name: 'The book', ext: 'epub', size: 900 })), 5) };
+      tab = 'web'; web_.note = ''; render()""")
+    page.click("text=Standard Ebooks with covers"); page.wait_for_selector(".found", timeout=20000)
+    got = page.evaluate("JSON.stringify(web_.list.map(b => [b.title, b.authors[0]]))")
+    check("the Standard Ebooks list has books only " + got, got == '[["The Test Book","E. Nesbit"],["Other Tale","Jane Doe"]]')
+    page.evaluate("web_.list.forEach(b => web_.picked.set(b.key, b)); takeBooks(true)"); page.wait_for_timeout(5000)
+    got = page.evaluate("JSON.stringify([__sources, __shelf.books.filter(b => /Test Book|Other Tale/.test(b.title)).map(b => b.title).sort(), web_.picked.size])")
+    check("ticked books are fetched from their source and published " + got, got == '[["e-nesbit_the-test-book","jane-doe_other-tale_john-roe"],["Other Tale","The Test Book"],0]')
+    page.evaluate("tab = 'web'; web_.source = 'gut'; web_.text = ''; render()")
     page.click("text=Open browser")
     check("the built-in browser opens and downloads are collected", page.evaluate("!!__browsed && !!window.__collected"))
     check("no page errors " + "; ".join(errors), not errors)

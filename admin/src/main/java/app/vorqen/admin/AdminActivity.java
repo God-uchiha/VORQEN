@@ -408,6 +408,43 @@ public class AdminActivity extends Activity {
             }).start();
         }
 
+        /** One Standard Ebooks book from its public source on GitHub. No key is sent. */
+        @JavascriptInterface public void source(int id, String repo) {
+            new Thread(() -> {
+                File zip = null, epub = null;
+                try {
+                    if (!repo.matches("[a-z0-9-]+(_[a-z0-9-]+)+")) throw new IOException("Not allowed");
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://codeload.github.com/standardebooks/" + repo + "/zip/HEAD").openConnection();
+                    c.setInstanceFollowRedirects(false);
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(120000);
+                    c.setRequestProperty("User-Agent", "VORQEN-Admin");
+                    int status = c.getResponseCode();
+                    if (status != 200) {
+                        String retry = String.valueOf(c.getHeaderField("Retry-After"));
+                        throw new IOException("GitHub answered with error " + status + (retry.matches("\\d{1,5}") ? " wait " + retry : ""));
+                    }
+                    zip = File.createTempFile("source", ".zip", getCacheDir());
+                    long size = 0;
+                    try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(zip)) {
+                        byte[] buf = new byte[65536];
+                        for (int n; (n = in.read(buf)) > 0; ) {
+                            if ((size += n) > 500_000_000L) throw new IOException("The book is too large");
+                            out.write(buf, 0, n);
+                        }
+                    }
+                    epub = File.createTempFile("source", ".epub", getCacheDir());
+                    try (OutputStream out = new FileOutputStream(epub)) { SourceEpub.pack(zip, out); }
+                    reply(id, 200, keep(new FileInputStream(epub), "The book", "epub", null).toString());
+                } catch (Exception e) {
+                    reply(id, 0, String.valueOf(e.getMessage()));
+                } finally {
+                    if (zip != null) zip.delete();
+                    if (epub != null) epub.delete();
+                }
+            }).start();
+        }
+
         /** Opens one book's page so the owner can pass any check and tap download. */
         @JavascriptInterface public void getBook(String page) {
             if (!page.startsWith("https://standardebooks.org/ebooks/")) return;

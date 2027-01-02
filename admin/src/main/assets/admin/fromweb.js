@@ -126,15 +126,49 @@ async function iaPage(link, page) {
   return one.found ? one : search('collection:' + id);
 }
 
+// Standard Ebooks' books as it publishes them on GitHub, newest first. The list is kept for a day.
+function seRepo(r) {
+  const m = /edition of (.+), by (.+?)(?:\.\s+(?:Translated|Illustrated)\b.*)?$/i.exec(r.description || '');
+  if (!/^[a-z0-9-]+(_[a-z0-9-]+)+$/.test(r.name) || !m) return null;
+  return { key: 'se-' + r.name, se: r.name, title: m[1].trim(), authors: [m[2].trim()], language: 'en', ext: 'epub', cover: '', subjects: [], description: '',
+    url: 'https://github.com/standardebooks/' + r.name, rights: 'public-domain', note: 'Standard Ebooks source on GitHub' };
+}
+let seList = null;
+async function loadSe() {
+  if (seList) return seList;
+  try {
+    const kept = JSON.parse(localStorage.getItem('vq-se'));
+    if (Date.now() - kept.at < 86400000) return seList = kept.list;
+  } catch { /* not kept yet */ }
+  const list = [];
+  for (let page = 1; page <= 40; page++) {
+    const e = $('#web-load');
+    if (e) e.textContent = `Getting the Standard Ebooks list: ${list.length} books…`;
+    const r = await fetch(`https://api.github.com/orgs/standardebooks/repos?per_page=100&sort=created&direction=desc&page=${page}`, { signal: AbortSignal.timeout(45000) });
+    if (r.status === 403 || r.status === 429) throw new Error('GitHub asks for a rest. Wait an hour.');
+    if (!r.ok) throw new Error('GitHub answered with error ' + r.status);
+    const repos = await r.json();
+    list.push(...repos.map(seRepo).filter(Boolean));
+    if (repos.length < 100) break;
+  }
+  try { localStorage.setItem('vq-se', JSON.stringify({ at: Date.now(), list })); } catch { /* read again next time */ }
+  return seList = list;
+}
+
 async function findBooks(more) {
-  const link = readLink(web_.text);
+  let link = readLink(web_.text);
+  // With this library chosen, typed words search it.
+  if (web_.source === 'se' && link && !link.id && !link.item && link.site !== 'web') link = { site: 'se', words: link.words || '' };
   if (!link || web_.loading) return;
   if (!more) { web_.list = []; web_.picked.clear(); web_.next = null; web_.start = 0; web_.site = link.site || ''; }
   web_.note = link.error || '';
   if (link.error) return render();
   web_.loading = true; render();
   try {
-    if (link.site === 'gut') {
+    if (link.site === 'se') {
+      const words = plainWords(link.words).split(' ').filter(Boolean);
+      web_.list = (await loadSe()).filter(b => { const all = plainWords(b.title + ' ' + b.authors[0]); return words.every(w => all.includes(w)); });
+    } else if (link.site === 'gut') {
       await loadCatalog();
       web_.list = matching(link);
     } else if (link.site === 'web') {
@@ -243,7 +277,7 @@ async function takeBooks(now) {
   if (!ticked.length || busy) return;
   web_.picked.clear();
   // Archive and website books are files, so they are copied; Gutenberg books are linked.
-  const linked = ticked.filter(b => !b.ia && !b.web), books = ticked.filter(b => b.ia || b.web);
+  const linked = ticked.filter(b => !b.ia && !b.web && !b.se), books = ticked.filter(b => b.ia || b.web || b.se);
   if (linked.length && !now) {
     drafts.push(...linked.map(waitingLink)); save();
     if (!books.length) { tab = 'add'; toast(`${linked.length} added to Waiting`); return render(); }
@@ -270,7 +304,7 @@ async function takeBooks(now) {
     const b = books[i], text = `Downloading ${i + 1} of ${books.length}: ${b.title}`;
     try {
       const file = b.ia ? await iaFile(b) : { ...b };
-      const url = new URL(file.url);
+      const url = new URL(b.se ? 'https://codeload.github.com' : file.url);
       // Standard Ebooks serves the file itself only with this mark on its download link.
       if (url.host === 'standardebooks.org' && /\.epub$/i.test(url.pathname)) url.searchParams.set('source', 'download');
       // A site that asked for a rest is not asked again until the rest is over.
@@ -281,7 +315,7 @@ async function takeBooks(now) {
       if (stopping) break;
       last = Date.now();
       note(text, Math.round(i * 100 / books.length));
-      const got = await call(id => Admin.fetch(id, url.href, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
+      const got = await call(id => b.se ? Admin.source(id, b.se) : Admin.fetch(id, url.href, file.ext), p => note(text, Math.round((i + p / 100) * 100 / books.length)));
       refusals = pages = 0;
       if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) Admin.discard(got.id);
       else {
@@ -295,7 +329,7 @@ async function takeBooks(now) {
         gap = Math.min(PACE.slowest, gap * 2); // go slower after being told to
         // The same book is tried again once the site's rest is over, longer each time.
         const seconds = Math.min(3600, +(/wait (\d+)/.exec(e.message)?.[1] || 600) * refusals);
-        try { rest(new URL(b.ia ? 'https://archive.org' : b.url).host, seconds); } catch { /* no address to remember */ }
+        try { rest(new URL(b.ia ? 'https://archive.org' : b.se ? 'https://codeload.github.com' : b.url).host, seconds); } catch { /* no address to remember */ }
         continue;
       }
       // Two pages in a row instead of books: asking for more would only annoy the site.
@@ -373,9 +407,10 @@ function webScreen() {
   count();
   const all = out.length && out.every(b => web_.picked.has(b.key));
   const choose = (label, value, options, change) => h('label', {}, label, h('select', { 'aria-label': label, onchange: e => change(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: String(value) === String(v) }, l))));
-  return [autoCard(), h('button', { class: 'wide', onclick: () => Admin.browser() }, '🌐 Open browser (sign in and download)'),
+  const se = h('button', { class: 'primary wide', disabled: web_.loading || !!busy, onclick: () => { web_.source = 'se'; web_.text = ''; web_.size = Math.max(web_.size, 50); findBooks(); } }, '📚 Standard Ebooks with covers');
+  return [se, autoCard(), h('button', { class: 'wide', onclick: () => Admin.browser() }, '🌐 Open browser (sign in and download)'),
     h('form', { onsubmit: e => { e.preventDefault(); findBooks(); } }, box,
-      choose('Library', web_.source, [['gut', 'Project Gutenberg (classics)'], ['ia', 'Internet Archive (old books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
+      choose('Library', web_.source, [['se', 'Standard Ebooks (from GitHub, with covers)'], ['gut', 'Project Gutenberg (classics)'], ['ia', 'Internet Archive (old books)']], v => { web_.source = v; web_.text = ''; findBooks(); }),
       h('div', { class: 'two' }, choose('Show at a time', web_.size, [10, 20, 50, 100, 200, 400, 800, 1000].map(n => [n, n + ' books']), v => { web_.size = +v; if (web_.site === 'web') findBooks(); else if (web_.site === 'ia' && web_.next) findBooks(true); else render(); }),
         choose('Language', web_.lang, [['en', 'English'], ['hi', 'Hindi'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['', 'Any']], v => { web_.lang = v; if (web_.list.length) findBooks(); })),
       h('button', { class: 'primary wide', disabled: web_.loading }, web_.loading ? 'Looking…' : 'Find books')),
