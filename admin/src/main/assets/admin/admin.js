@@ -187,6 +187,60 @@ async function lookUp(d, chosen) {
 }
 // A picture that will not load leaves a plain space, not a broken-image sign.
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
+// A book that brought no picture gets Project Gutenberg's cover for the same book and writer,
+// or else one drawn here from its title.
+let gutTitles;
+async function spareCover(title, author) {
+  const words = plainWords(author).split(' ').filter(w => w.length > 2);
+  if (words.length) try {
+    if (!gutTitles) {
+      const all = await loadCatalog();
+      gutTitles = new Map();
+      for (const r of all) { const k = titleKey(r.title); if (!gutTitles.has(k)) gutTitles.set(k, []); gutTitles.get(k).push(r); }
+    }
+    const r = gutTitles.get(titleKey(title))?.find(x => { const who = plainWords(x.authors); return words.some(w => who.includes(w)); });
+    if (r) return fromRow(r).cover;
+  } catch { /* no book list: draw one */ }
+  return drawCover(title, author);
+}
+function drawCover(title, author) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = 280; c.height = 420;
+  const hue = [...String(title)].reduce((n, x) => (n * 31 + x.codePointAt(0)) % 360, 7);
+  const shade = g.createLinearGradient(0, 0, 280, 420);
+  shade.addColorStop(0, `hsl(${hue} 38% 30%)`); shade.addColorStop(1, `hsl(${(hue + 40) % 360} 42% 13%)`);
+  g.fillStyle = shade; g.fillRect(0, 0, 280, 420);
+  g.strokeStyle = '#d9b56a'; g.lineWidth = 2; g.strokeRect(16, 16, 248, 388);
+  g.textAlign = 'center';
+  const lines = (text, size, y, most, colour) => {
+    g.font = `${size}px serif`; g.fillStyle = colour;
+    const out = [''];
+    for (const word of String(text).split(/\s+/)) {
+      const last = out[out.length - 1], next = last ? last + ' ' + word : word;
+      if (last && g.measureText(next).width > 220) out.push(word); else out[out.length - 1] = next;
+    }
+    out.slice(0, most).forEach((line, i) => g.fillText(line, 140, y + i * size * 1.25, 224));
+  };
+  lines(title, 30, 100, 6, '#f6edd9');
+  lines(author || '', 17, 350, 2, '#d9b56a');
+  return c.toDataURL('image/jpeg', 0.85);
+}
+async function addMissingCovers() {
+  const bare = shelf.filter(b => !b.cover);
+  begin('Making covers…');
+  const made = new Map();
+  try {
+    for (const [i, b] of bare.entries()) {
+      if (stopping) break;
+      note(`Cover ${i + 1} of ${bare.length}: ${b.title}`, Math.round(i * 100 / bare.length));
+      made.set(b.id, (await externalise([{ sha256: b.sha256, cover: await spareCover(b.title, b.authors.join(' ')) }]))[0].cover);
+    }
+    const n = made.size;
+    await changeMany(`Shelf: add ${n} covers`, list => list.map(x => !x.cover && made.has(x.id) ? { ...x, cover: made.get(x.id) } : x), 'Covers added');
+  } catch (e) { toast(e.message); }
+  end();
+  tab = 'books'; render();
+}
 async function findCover(d) {
   try {
     const bytes = await (await fetch('/files/' + d.id)).arrayBuffer();
@@ -282,6 +336,7 @@ window.onPicked = async files => {
       continue;
     }
     const d = await describe(f);
+    if (d.bulk && !d.cover) d.cover = await spareCover(d.title, d.author);
     if (twin(d)) d.info = 'This book is already in the app, so it will not be published again.';
     drafts.push(d);
     added.push(d);
@@ -368,6 +423,7 @@ async function publish(list) {
         const part = (from, share) => p => note(text, Math.round((i + from + p / 100 * share) * 100 / todo.length));
         if (d.link) { batch.push({ d, entry: entryFor(d, d.url, []) }); continue; }
         if (!d.cover) await findCover(d);
+        if (!d.cover) d.cover = await spareCover(d.title, d.author);
         store ||= await shelves();
         const home = await room(store);
         const { url } = await send(store, home, `${d.id}.${d.ext}`, d.id, d.size, part(0, .5));
@@ -515,7 +571,9 @@ function published() {
       list.length ? list.slice(0, shown).map(bookCard) : h('p', { class: 'muted' }, 'No book matches.'), more(list));
   };
   draw();
-  return [h('input', { type: 'search', placeholder: 'Search title, author or ISBN', value: query, oninput: e => { query = e.target.value; draw(); } }),
+  const bare = shelf.filter(b => !b.cover).length;
+  return [bare ? h('button', { class: 'primary wide', disabled: !!busy, onclick: addMissingCovers }, `Add ${bare} missing cover${bare === 1 ? '' : 's'}`) : null,
+    h('input', { type: 'search', placeholder: 'Search title, author or ISBN', value: query, oninput: e => { query = e.target.value; draw(); } }),
     h('select', { 'aria-label': 'Show one category', onchange: e => { only = e.target.value; draw(); } }, h('option', { value: '' }, 'All categories'), known().filter(k => shelf.some(b => b.categories.includes(k))).map(k => h('option', { value: k, selected: only === k }, k))),
     results];
 }
