@@ -57,6 +57,12 @@ const Autofill = (() => {
     return url;
   }
 
+  /** The picture of a published copy of this book, or nothing. */
+  async function art(title, author) {
+    const { hit } = await find(title, author);
+    return hit?.cover_i ? cover(hit.cover_i) : '';
+  }
+
   // ISBN and publisher belong to one printing, so take both from the same edition.
   async function edition(d, key) {
     if (d.isbn && d.publisher) return;
@@ -100,5 +106,5 @@ const Autofill = (() => {
     if (/standardebooks\.org\/ebooks\//i.test(ids)) return { rights: 'public-domain', note: 'Standard Ebooks edition (public domain in the US)' };
     return {};
   }
-  return { fill, rights, fromName };
+  return { fill, rights, fromName, art };
 })();

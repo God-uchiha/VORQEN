@@ -232,6 +232,46 @@ async function coverWaiting() {
   for (const d of drafts.filter(x => !x.cover)) d.cover = await spareCover(d.title, d.author);
   save(); render();
 }
+// Some sites put the same bare title page on every book. Those get a published copy's picture instead.
+const artDone = new Set(JSON.parse(localStorage.getItem('vq-art') || '[]'));
+const bareArt = b => /better gutenberg/i.test(b.publisher || '') && !artDone.has(b.sha256 || b.id);
+async function realCover(title, author) {
+  try { const art = await Autofill.art(title, author); if (art) return art; } catch { /* offline or busy: use the next best */ }
+  return spareCover(title, author);
+}
+// Three at a time, so a big import does not take all day.
+async function eachCover(list, use) {
+  const jobs = [...list];
+  let done = 0;
+  await Promise.all([0, 1, 2].map(async () => {
+    for (let b; !stopping && (b = jobs.shift());) {
+      await use(b);
+      note(`Getting covers: ${++done} of ${list.length}`, Math.round(done * 100 / list.length));
+    }
+  }));
+}
+const artRemember = ids => { ids.forEach(id => artDone.add(id)); try { localStorage.setItem('vq-art', JSON.stringify([...artDone])); } catch { /* asked again next time */ } };
+async function waitingArt() {
+  const poor = drafts.filter(bareArt);
+  if (!poor.length || busy) return;
+  begin('Getting covers…');
+  await eachCover(poor, async d => { d.cover = await realCover(d.title, d.author); artRemember([d.id]); save(); });
+  end();
+}
+async function publishedArt() {
+  const poor = shelf.filter(bareArt);
+  begin('Getting covers…');
+  const made = new Map(), taken = [];
+  try {
+    await eachCover(poor, async b => { made.set(b.id, await realCover(b.title, b.authors.join(' '))); taken.push(b); });
+    const stored = await externalise(taken.map(b => ({ sha256: b.sha256, cover: made.get(b.id) })));
+    taken.forEach((b, i) => made.set(b.id, stored[i].cover));
+    await changeMany(`Shelf: ${made.size} new covers`, list => list.map(x => made.has(x.id) ? { ...x, cover: made.get(x.id) } : x), 'Covers changed');
+    artRemember(taken.map(b => b.sha256));
+  } catch (e) { toast(e.message); }
+  end();
+  tab = 'books'; render();
+}
 async function addMissingCovers() {
   const bare = shelf.filter(b => !b.cover);
   begin('Making covers…');
@@ -353,6 +393,7 @@ window.onPicked = async files => {
   reading = false;
   if (drafts.length === 1) open.add(drafts[0].id);
   end();
+  await waitingArt();
   await gotBooks(added);
 };
 
@@ -579,7 +620,9 @@ function published() {
   };
   draw();
   const bare = shelf.filter(b => !b.cover).length;
-  return [bare ? h('button', { class: 'primary wide', disabled: !!busy, onclick: addMissingCovers }, `Add ${bare} missing cover${bare === 1 ? '' : 's'}`) : null,
+  const poor = shelf.filter(bareArt).length;
+  return [poor ? h('button', { class: 'primary wide', disabled: !!busy, onclick: publishedArt }, `Get real covers (${poor})`) : null,
+    bare ? h('button', { class: 'primary wide', disabled: !!busy, onclick: addMissingCovers }, `Add ${bare} missing cover${bare === 1 ? '' : 's'}`) : null,
     h('input', { type: 'search', placeholder: 'Search title, author or ISBN', value: query, oninput: e => { query = e.target.value; draw(); } }),
     h('select', { 'aria-label': 'Show one category', onchange: e => { only = e.target.value; draw(); } }, h('option', { value: '' }, 'All categories'), known().filter(k => shelf.some(b => b.categories.includes(k))).map(k => h('option', { value: k, selected: only === k }, k))),
     results];
@@ -646,6 +689,7 @@ async function refresh() {
     window.collect = () => Admin.collect();
     collect();
     if (drafts.some(d => !d.cover)) await coverWaiting();
+    await waitingArt();
   }
   catch (e) { fill(view, h('p', {}, e.message), h('button', { class: 'wide', onclick: refresh }, 'Retry'), h('button', { class: 'wide', onclick: () => { Admin.signOut(); signIn(); } }, 'Sign out')); }
 }
