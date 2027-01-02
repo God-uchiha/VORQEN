@@ -40,13 +40,21 @@ async function readShelf() {
 // Pictures live in their own files, so the book list stays small however big the shelf gets.
 const stored = new Set();
 // All new pictures go up in one commit: one commit per picture made publishing crawl.
+async function together(list, many, work) {
+  const jobs = [...list];
+  let failed;
+  await Promise.all(Array.from({ length: many }, async () => {
+    while (!failed && jobs.length) await work(jobs.shift()).catch(e => { failed ||= e; });
+  }));
+  if (failed) throw failed;
+}
 async function addPictures(pictures) {
   if (!pictures.size) return;
   const tree = [];
-  for (const [name, data] of pictures) {
+  await together(pictures, 4, async ([name, data]) => {
     const { sha } = await api('POST', '/git/blobs', { content: data, encoding: 'base64' });
     tree.push({ path: 'covers/' + name, mode: '100644', type: 'blob', sha });
-  }
+  });
   for (let i = 0; ; i++) {
     const head = (await api('GET', '/git/ref/heads/main')).object.sha;
     const base = (await api('GET', '/git/commits/' + head)).tree.sha;
@@ -128,7 +136,7 @@ async function shelves() {
 // The release with room for one book in all three formats.
 async function room(store) {
   const last = store.list.at(-1);
-  if (last && last.count + 3 <= SLOTS) return last;
+  if (last && last.count + (last.coming || 0) + 3 <= SLOTS) return last;
   const n = last ? number(last.tag_name) + 1 : 1, tag = n === 1 ? 'shelf' : 'shelf-' + n;
   const made = await api('POST', '/releases', { tag_name: tag, name: n === 1 ? 'VORQEN Shelf' : `VORQEN Shelf ${n}`, body: 'Book files published with VORQEN Admin.' });
   const rel = { id: made.id, tag_name: tag, count: 0 };
@@ -176,10 +184,12 @@ const drawable = blob => createImageBitmap(blob).catch(() => new Promise((resolv
   img.src = url;
 }));
 async function shrink(blob) {
-  const img = await drawable(blob), from = img.width || 420, tall = img.height || 630, w = Math.min(420, from);
+  const img = await drawable(blob), from = img.width || 420, tall = img.height || 630, w = Math.min(840, from);
   const c = h('canvas', { width: w, height: Math.round(tall * w / from) });
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.86);
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.9);
 }
 async function lookUp(d, chosen) {
   try { d.info = await Autofill.fill(d, guessCategory, chosen) ? (d.guessedEdition ? 'Details filled. ISBN and publisher are from one edition, so check they match yours.' : 'Details filled. Check them before you publish.') : d.options?.length ? 'Which book is it? Tap one below.' : 'Not found online. Type the book name in Title, then tap Fill details.'; }
@@ -452,39 +462,52 @@ async function publish(list) {
   begin('Connecting…');
   let published = 0, batch = [];
   const warnings = [];
-  const commit = async () => {
-    if (!batch.length) return;
-    const ids = new Set(batch.map(x => x.entry.sha256));
-    shelf = await changeShelf(batch.length === 1 ? 'Shelf: add ' + batch[0].entry.title : `Shelf: add ${batch.length} books`, l => [...batch.map(x => x.entry), ...l.filter(b => !ids.has(b.sha256))]);
-    batch.forEach(x => { Admin.discard(x.d.id); chosen.delete(x.d.id); });
-    const gone = new Set(batch.map(x => x.d)); drafts = drafts.filter(d => !gone.has(d));
-    published += batch.length; batch = [];
+  const commitNow = async () => {
+    const taken = batch.splice(0);
+    if (!taken.length) return;
+    const ids = new Set(taken.map(x => x.entry.sha256));
+    try {
+      shelf = await changeShelf(taken.length === 1 ? 'Shelf: add ' + taken[0].entry.title : `Shelf: add ${taken.length} books`, l => [...taken.map(x => x.entry), ...l.filter(b => !ids.has(b.sha256))]);
+    } catch (e) { batch.unshift(...taken); throw e; }
+    taken.forEach(x => { Admin.discard(x.d.id); chosen.delete(x.d.id); });
+    sharpRemember(taken.map(x => x.d.id));
+    const gone = new Set(taken.map(x => x.d)); drafts = drafts.filter(d => !gone.has(d));
+    published += taken.length;
     await writeDrafts();
   };
+  // Listing never runs twice at once, however many books are going up.
+  let listing = Promise.resolve();
+  const commit = () => listing = listing.catch(() => {}).then(commitNow);
   try {
-    let store = null;
-    for (const [i, d] of todo.entries()) {
-      if (stopping) break;
-      const text = `Publishing ${i + 1} of ${todo.length}: ${d.title}`;
-      note(text, Math.round(i * 100 / todo.length));
+    let store = null, finding = Promise.resolve(), done = 0;
+    const place = () => finding = finding.then(async () => { store ||= await shelves(); const home = await room(store); home.coming = (home.coming || 0) + 1; return home; });
+    const one = async d => {
+      if (stopping) return;
+      const text = () => `Publishing ${done} of ${todo.length} done`;
+      note(text(), Math.round(done * 100 / todo.length));
       try {
-        const part = (from, share) => p => note(text, Math.round((i + from + p / 100 * share) * 100 / todo.length));
-        if (d.link) { batch.push({ d, entry: entryFor(d, d.url, []) }); continue; }
+        if (d.link) { batch.push({ d, entry: entryFor(d, d.url, []) }); done++; return; }
         if (!d.cover) await findCover(d);
         if (!d.cover) d.cover = await spareCover(d.title, d.author);
-        store ||= await shelves();
-        const home = await room(store);
-        const { url } = await send(store, home, `${d.id}.${d.ext}`, d.id, d.size, part(0, .5));
-        const extra = await editions(d, store, home, part(.5, .5));
+        const home = await place();
+        let url, extra;
+        try {
+          ({ url } = await send(store, home, `${d.id}.${d.ext}`, d.id, d.size, () => {}));
+          extra = await editions(d, store, home, p => note(`Converting ${d.title}`, Math.round(p)));
+        } finally { home.coming--; }
         if (d.warning) warnings.push(`${d.title}: PDF only, it ${d.warning}.`);
         batch.push({ d, entry: entryFor(d, url, extra) });
+        done++;
+        note(text(), Math.round(done * 100 / todo.length));
       }
       catch (e) {
         d.error = e.message;
         if ([0, 401, 403].includes(e.status)) throw e; // the rest would fail the same way
       }
       if (batch.filter(x => !x.d.link).length >= 10) await commit();
-    }
+    };
+    // PDFs are converted on the phone, so those go one by one.
+    await together(todo, todo.some(d => d.ext === 'pdf') ? 1 : 4, one);
     await commit();
   } catch (e) {
     await commit().catch(() => {});
@@ -492,6 +515,36 @@ async function publish(list) {
   }
   if (published) toast(warnings[0] || (published === 1 ? 'Published' : `${published} books published`));
   end();
+}
+
+// Covers published before were small; Standard Ebooks ones can be made again from their source.
+const sharp = new Set(JSON.parse(localStorage.getItem('vq-sharp') || '[]'));
+function sharpRemember(ids) { ids.forEach(id => sharp.add(id)); try { localStorage.setItem('vq-sharp', JSON.stringify([...sharp])); } catch { /* asked again next time */ } }
+const blurred = () => shelf.filter(b => b.publisher === 'Standard Ebooks' && !sharp.has(b.sha256));
+async function sharpen() {
+  const poor = blurred();
+  begin('Getting sharp covers…');
+  const made = new Map(), taken = [];
+  try {
+    const list = await loadSe();
+    await eachCover(poor, async b => {
+      const source = list.find(x => titleKey(x.title) === titleKey(b.title) && sameBook(asBook(x), { title: b.title, authors: b.authors, language: x.language }));
+      if (!source) return;
+      try {
+        const r = await fetch(`https://raw.githubusercontent.com/standardebooks/${source.se}/HEAD/src/epub/images/cover.svg`, { signal: AbortSignal.timeout(45000) });
+        if (!r.ok) return;
+        made.set(b.id, await shrink(new Blob([await r.arrayBuffer()], { type: 'image/svg+xml' })));
+        taken.push(b);
+      } catch { /* this one stays as it is */ }
+    });
+    const stored_ = await externalise(taken.map(b => ({ sha256: b.sha256, cover: made.get(b.id) })));
+    taken.forEach((b, i) => made.set(b.id, stored_[i].cover));
+    if (made.size) await changeMany(`Shelf: ${made.size} sharper covers`, l => l.map(x => made.has(x.id) ? { ...x, cover: made.get(x.id) } : x), `${made.size} covers sharpened`);
+    else toast('No covers could be fetched. Try again later.');
+    sharpRemember(taken.map(b => b.sha256));
+  } catch (e) { toast(e.message); }
+  end();
+  tab = 'books'; render();
 }
 
 async function changeMany(message, change, done) {
@@ -622,6 +675,7 @@ function published() {
   const bare = shelf.filter(b => !b.cover).length;
   const poor = shelf.filter(bareArt).length;
   return [poor ? h('button', { class: 'primary wide', disabled: !!busy, onclick: publishedArt }, `Get real covers (${poor})`) : null,
+    blurred().length ? h('button', { class: 'primary wide', disabled: !!busy, onclick: sharpen }, `Sharpen covers (${blurred().length})`) : null,
     bare ? h('button', { class: 'primary wide', disabled: !!busy, onclick: addMissingCovers }, `Add ${bare} missing cover${bare === 1 ? '' : 's'}`) : null,
     h('input', { type: 'search', placeholder: 'Search title, author or ISBN', value: query, oninput: e => { query = e.target.value; draw(); } }),
     h('select', { 'aria-label': 'Show one category', onchange: e => { only = e.target.value; draw(); } }, h('option', { value: '' }, 'All categories'), known().filter(k => shelf.some(b => b.categories.includes(k))).map(k => h('option', { value: k, selected: only === k }, k))),

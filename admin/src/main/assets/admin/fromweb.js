@@ -271,11 +271,52 @@ async function gotBooks(added) {
   if (!document.hidden) getNext();
 }
 
+// Books from GitHub need no pacing: four are fetched at once and each ten is published together.
+async function takeSource(books, now) {
+  holding = true;
+  begin('Downloading…');
+  let next = 0, waiting = 0, refused = '';
+  const failed = [];
+  while (next < books.length && !stopping && !refused) {
+    const group = books.slice(next, next + 10), ready = [], left = [];
+    next += group.length;
+    let done = next - group.length;
+    note(`Downloading ${done} of ${books.length} done`, Math.round(done * 100 / books.length));
+    await together(group, 4, async b => {
+      if (stopping || refused) return left.push(b);
+      try {
+        const got = await call(id => Admin.source(id, b.se));
+        if (drafts.some(d => d.id === got.id) || shelf.some(s => s.sha256 === got.id)) Admin.discard(got.id);
+        else {
+          const d = await describe({ ...got, name: b.title + '.epub', bulk: true }, b);
+          d.year = ''; // the file carries the day this edition was made, not the book's year
+          drafts.push(d); save();
+          if (now) ready.push(d); else waiting++;
+        }
+      } catch (e) {
+        if (/error (429|403)/.test(e.message)) { refused = 'GitHub asks for a rest. Try again in an hour'; left.push(b); }
+        else failed.push(`${b.title}: ${e.message}`);
+      }
+      note(`Downloading ${++done} of ${books.length} done`, Math.round(done * 100 / books.length));
+    });
+    left.forEach(b => web_.picked.set(b.key, b));
+    if (ready.length) { await publish(ready); if (next < books.length && !stopping) begin('Downloading…'); }
+  }
+  books.slice(next).forEach(b => web_.picked.set(b.key, b));
+  holding = false;
+  end();
+  if (failed.length) toast(failed[0] + (failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''));
+  else if (waiting) { tab = 'add'; toast(`${waiting} added to Waiting`); }
+  if (web_.picked.size) web_.note = `${web_.picked.size} still ticked. ${refused || 'You stopped the download'}.`;
+  render();
+}
+
 // Publishes the ticked books. Archive books are files, so they are downloaded first.
 async function takeBooks(now) {
   const ticked = [...web_.picked.values()].filter(b => !inApp(b));
   if (!ticked.length || busy) return;
   web_.picked.clear();
+  if (ticked.every(b => b.se)) return takeSource(ticked, now);
   // Archive and website books are files, so they are copied; Gutenberg books are linked.
   const linked = ticked.filter(b => !b.ia && !b.web && !b.se), books = ticked.filter(b => b.ia || b.web || b.se);
   if (linked.length && !now) {
