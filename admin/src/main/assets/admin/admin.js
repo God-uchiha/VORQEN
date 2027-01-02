@@ -199,7 +199,9 @@ async function spareCover(title, author) {
       for (const r of all) { const k = titleKey(r.title); if (!gutTitles.has(k)) gutTitles.set(k, []); gutTitles.get(k).push(r); }
     }
     const r = gutTitles.get(titleKey(title))?.find(x => { const who = plainWords(x.authors); return words.some(w => who.includes(w)); });
-    if (r) return fromRow(r).cover;
+    const url = r && fromRow(r).cover;
+    // Not every book there has a picture that loads.
+    if (url && await new Promise(done => { const i = new Image(); i.onload = () => done(true); i.onerror = () => done(false); i.src = url; setTimeout(done, 8000, false); })) return url;
   } catch { /* no book list: draw one */ }
   return drawCover(title, author);
 }
@@ -224,6 +226,11 @@ function drawCover(title, author) {
   lines(title, 30, 100, 6, '#f6edd9');
   lines(author || '', 17, 350, 2, '#d9b56a');
   return c.toDataURL('image/jpeg', 0.85);
+}
+// Books that were already waiting when this version arrived.
+async function coverWaiting() {
+  for (const d of drafts.filter(x => !x.cover)) d.cover = await spareCover(d.title, d.author);
+  save(); render();
 }
 async function addMissingCovers() {
   const bare = shelf.filter(b => !b.cover);
@@ -336,7 +343,7 @@ window.onPicked = async files => {
       continue;
     }
     const d = await describe(f);
-    if (d.bulk && !d.cover) d.cover = await spareCover(d.title, d.author);
+    if (!d.cover) d.cover = await spareCover(d.title, d.author);
     if (twin(d)) d.info = 'This book is already in the app, so it will not be published again.';
     drafts.push(d);
     added.push(d);
@@ -638,6 +645,7 @@ async function refresh() {
     // Only once the shelf and Waiting are loaded, so nothing downloaded gets overwritten.
     window.collect = () => Admin.collect();
     collect();
+    if (drafts.some(d => !d.cover)) await coverWaiting();
   }
   catch (e) { fill(view, h('p', {}, e.message), h('button', { class: 'wide', onclick: refresh }, 'Retry'), h('button', { class: 'wide', onclick: () => { Admin.signOut(); signIn(); } }, 'Sign out')); }
 }

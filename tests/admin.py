@@ -95,7 +95,7 @@ with sync_playwright() as p:
     page.screenshot(path="/tmp/admin.png")
     page.click(".card button:has-text('Publish')"); page.wait_for_selector("text=Nothing waiting")
     check("book is published to the shelf", page.evaluate("__shelf.books[0].title") == "Night Poems")
-    check("the back photo is published", page.evaluate("__shelf.books[0].back.includes('/main/covers/') && !__shelf.books[0].spine && Object.keys(__pics).length === 1"))
+    check("the back photo is published", page.evaluate("__shelf.books[0].back.includes('/main/covers/') && !__shelf.books[0].spine && __shelf.books[0].cover.includes('/covers/') && Object.keys(__pics).length === 2"))
     page.click("button:has-text('Published')"); page.click(".card button:has-text('Unpublish')"); page.click("text=Tap again to remove"); page.wait_for_selector("text=No books yet")
     check("unpublish removes the listing and the file", page.evaluate("__shelf.books.length === 0 && __log.includes('DELETE /releases/assets/1') && Object.keys(__pics).length === 0"))
     page.evaluate("onPicked([{ id: '%s', name: 'The_Quiet-Art Jon Reed (site).pdf', ext: 'pdf', size: 900 }])" % ("c" * 64)); page.wait_for_selector("text=Details filled"); page.wait_for_timeout(300)
@@ -114,6 +114,9 @@ with sync_playwright() as p:
     page.click("button:has-text('Reject')"); 
     while page.locator(".card.draft").count(): page.click(".card.draft button:has-text('Reject') >> nth=0")
     check("books and ZIP each have their own button", page.locator("button:has-text('Add books (pick as many as you like)')").count() == 1 and page.locator("button:has-text('Add ZIP file')").count() == 1)
+    page.evaluate("onPicked([{ id: '%s', name: 'Lone Tale.txt', ext: 'txt', size: 900 }])" % ("5a" * 32)); page.wait_for_timeout(2500)
+    check("one added book with no picture gets a cover at once", page.evaluate("!!drafts.find(d => d.id === '5a'.repeat(32))?.cover"))
+    page.evaluate("drafts = drafts.filter(d => d.id !== '5a'.repeat(32)); render()")
     asked = []
     page.on("request", lambda r: asked.append(r.url) if "openlibrary.org/search" in r.url else None)
     page.evaluate("""onPicked([...Array(120)].map((_, i) => ({ id: i.toString(16).padStart(64, '0'), name: 'Zzz volume ' + i + '.txt', ext: 'txt', size: 900 })))""")

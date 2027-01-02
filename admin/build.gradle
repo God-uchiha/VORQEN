@@ -7,8 +7,8 @@ android {
         applicationId "app.vorqen.admin"
         minSdk 26
         targetSdk 35
-        versionCode 42
-        versionName "3.22"
+        versionCode 43
+        versionName "3.23"
     }
     // The EPUB reader code is shared with the public app.
     sourceSets { main { assets.srcDirs += ['../app/src/main/assets'] } }
