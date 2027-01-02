@@ -291,7 +291,7 @@ with sync_playwright() as p:
         {"name": "e-nesbit_the-test-book", "description": "Epub source for the Standard Ebooks edition of The Test Book, by E. Nesbit"},
         {"name": "jane-doe_other-tale_john-roe", "description": "Epub source for the Standard Ebooks edition of Other Tale, by Jane Doe. Translated by John Roe"},
         {"name": "tools", "description": "The Standard Ebooks toolset"}]))
-    page.route("https://raw.githubusercontent.com/standardebooks/**", lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"}, content_type="text/plain", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 2100"><rect width="1400" height="2100" fill="red"/></svg>'))
+    page.route("https://raw.githubusercontent.com/standardebooks/**", lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"}, content_type="text/plain", body='<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:subject>Detective and mystery stories</dc:subject><dc:description>A made up tale.</dc:description><dc:language>en-GB</dc:language></metadata></package>' if r.request.url.endswith('content.opf') else '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 2100"><rect width="1400" height="2100" fill="red"/></svg>'))
     page.evaluate("""localStorage.removeItem('vq-se'); PACE.gap = 0; holding = false; busy = null; getting = [];
       window.__sources = []; Admin.source = (id, repo) => { __sources.push(repo); setTimeout(() => onApi(id, 200, JSON.stringify({ id: String(__sources.length).repeat(64), name: 'The book', ext: 'epub', size: 900 })), 5) };
       tab = 'web'; web_.note = ''; render()""")
@@ -302,11 +302,15 @@ with sync_playwright() as p:
     page.locator(".found").last.scroll_into_view_if_needed(); page.wait_for_timeout(1500)
     check("the list shows each book's cover", page.locator(".found img").count() == 2 and page.evaluate("[...document.querySelectorAll('.found img')].every(i => i.naturalWidth > 0)"))
     page.evaluate("window.__looked = []; const f = Autofill.fill; Autofill.fill = (...a) => { __looked.push(1); return f(...a) }; window.__fill = f; 0")
-    page.evaluate("web_.list.forEach(b => web_.picked.set(b.key, b)); takeBooks(true)"); page.wait_for_timeout(5000)
-    got = page.evaluate("JSON.stringify([__sources, __shelf.books.filter(b => /Test Book|Other Tale/.test(b.title)).map(b => b.title).sort(), web_.picked.size])")
-    check("ticked books are fetched from their source and published " + got, got == '[["e-nesbit_the-test-book","jane-doe_other-tale_john-roe"],["Other Tale","The Test Book"],0]')
+    page.evaluate("window.__had = __releases.flatMap(r => r.assets).length; web_.list.forEach(b => web_.picked.set(b.key, b)); takeBooks(true)"); page.wait_for_timeout(5000)
+    got = page.evaluate("JSON.stringify([__sources.length, __releases.flatMap(r => r.assets).length === window.__had, __shelf.books.filter(b => /Test Book|Other Tale/.test(b.title)).map(b => [b.title, b.url.split('/')[4], b.language, b.categories.length > 0, b.publisher]), web_.picked.size])")
+    check("ticked books are published as links, with nothing downloaded or uploaded " + got, got == '[0,true,[["The Test Book","e-nesbit_the-test-book","en",true,"Standard Ebooks"],["Other Tale","jane-doe_other-tale_john-roe","en",true,"Standard Ebooks"]],0]')
+    page.evaluate("changeShelf('t', l => []).then(n => { shelf = n })"); page.wait_for_timeout(800)
+    page.evaluate("tab = 'web'; web_.list.forEach(b => web_.picked.set(b.key, b)); takeBooks(false)"); page.wait_for_timeout(3000)
+    check("they can still be put in Waiting as files", page.evaluate("__sources.length === 2 && drafts.filter(d => d.title === 'The Test Book').length === 1"))
+    page.evaluate("publish(drafts.filter(d => /Test Book|Other Tale/.test(d.title)))"); page.wait_for_timeout(2500)
     check("no online lookup slows them down", page.evaluate("Autofill.fill = __fill; __looked.length === 0"))
-    page.evaluate("sharp.clear(); changeShelf('t', l => l.map(b => /Test Book/.test(b.title) ? { ...b, publisher: 'Standard Ebooks', cover: 'https://x.example/small.jpg' } : b)).then(n => { shelf = n; tab = 'books'; render() })"); page.wait_for_timeout(800)
+    page.evaluate("sharp.clear(); changeShelf('t', l => l.map(b => /Test Book/.test(b.title) ? { ...b, publisher: 'Standard Ebooks', cover: 'https://raw.githubusercontent.com/God-uchiha/VORQEN/main/covers/' + 'a'.repeat(64) + '-cover-abc.jpg' } : b)).then(n => { shelf = n; tab = 'books'; render() })"); page.wait_for_timeout(800)
     page.click("button:has-text('Sharpen covers (1)')"); page.wait_for_timeout(2000)
     size = page.evaluate("""(async () => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + __pics[__shelf.books.find(b => /Test Book/.test(b.title)).cover.split('/').pop()]; await i.decode(); return i.naturalWidth + 'x' + i.naturalHeight })()""")
     check("a cover with no stated size is saved large " + size, size == "840x1260")

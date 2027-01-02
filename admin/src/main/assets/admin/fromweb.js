@@ -219,7 +219,7 @@ async function iaFile(book) {
 
 // Gutenberg books are listed by their address: nothing is downloaded or uploaded here, so they publish in seconds.
 const linkEntry = b => ({ id: 'vq-' + b.key, sha256: b.key, ext: b.ext, url: b.url, title: b.title, authors: b.authors,
-  categories: split(guessCategory(b.subjects, b.title)), language: lang2(b.language), description: b.description.slice(0, 300), cover: b.cover, rights: b.rights, note: b.note, added: Date.now() });
+  categories: split(guessCategory(b.subjects, b.title)), language: lang2(b.language), description: b.description.slice(0, 300), publisher: b.publisher, cover: b.cover, rights: b.rights, note: b.note, added: Date.now() });
 async function publishLinks(books) {
   let added = 0;
   await changeShelf(`Shelf: add ${books.length} books by link`, list => {
@@ -311,12 +311,48 @@ async function takeSource(books, now) {
   render();
 }
 
+// Publishing by link uploads nothing: only each book's small details file is read, then the list is saved once.
+const SE_RAW = 'https://raw.githubusercontent.com/standardebooks/';
+async function seLink(b) {
+  const out = { ...b, url: `https://codeload.github.com/standardebooks/${b.se}/zip/HEAD`, cover: `${SE_RAW}${b.se}/HEAD/src/epub/images/cover.svg`, publisher: 'Standard Ebooks' };
+  try {
+    const r = await fetch(`${SE_RAW}${b.se}/HEAD/src/epub/content.opf`, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return out;
+    const opf = new DOMParser().parseFromString(await r.text(), 'application/xml'), all = name => [...opf.getElementsByTagNameNS('*', name)].map(x => x.textContent.trim());
+    out.subjects = [...all('subject'), ...[...opf.getElementsByTagNameNS('*', 'meta')].filter(x => x.getAttribute('property') === 'se:subject').map(x => x.textContent)];
+    out.description = all('description')[0] || '';
+    out.language = all('language')[0] || 'en';
+  } catch { /* listed without a category or description */ }
+  return out;
+}
+async function linkSource(books) {
+  begin('Getting book details…');
+  const made = [], left = [];
+  await together(books, 8, async b => {
+    if (stopping) return left.push(b);
+    made.push(await seLink(b));
+    note(`Getting book details: ${made.length} of ${books.length}`, Math.round(made.length * 100 / books.length));
+  });
+  left.forEach(b => web_.picked.set(b.key, b));
+  try {
+    if (made.length) {
+      note(`Publishing ${made.length} books…`, 100);
+      // Kept in the order they were listed.
+      const n = await publishLinks(books.map(b => made.find(x => x.key === b.key)).filter(Boolean));
+      toast(n === 1 ? 'Published' : `${n} books published`);
+    }
+  } catch (e) { made.forEach(b => web_.picked.set(b.key, books.find(x => x.key === b.key))); toast(e.message); }
+  end();
+  tab = 'web';
+  render();
+}
+
 // Publishes the ticked books. Archive books are files, so they are downloaded first.
 async function takeBooks(now) {
   const ticked = [...web_.picked.values()].filter(b => !inApp(b));
   if (!ticked.length || busy) return;
   web_.picked.clear();
-  if (ticked.every(b => b.se)) return takeSource(ticked, now);
+  if (ticked.every(b => b.se)) return now ? linkSource(ticked) : takeSource(ticked, false);
   // Archive and website books are files, so they are copied; Gutenberg books are linked.
   const linked = ticked.filter(b => !b.ia && !b.web && !b.se), books = ticked.filter(b => b.ia || b.web || b.se);
   if (linked.length && !now) {
@@ -433,7 +469,7 @@ function autoCard() {
     h('button', { class: 'primary wide', disabled: !!busy, onclick: autoAdd }, 'Add to app now'));
 }
 
-const thumb = c => c?.startsWith('https://standardebooks.org/images/covers/') ? '/pic?u=' + encodeURIComponent(c) : c;
+const thumb = c => c?.startsWith(SE_RAW) ? '/secover/' + c.slice(SE_RAW.length).split('/')[0] : c?.startsWith('https://standardebooks.org/images/covers/') ? '/pic?u=' + encodeURIComponent(c) : c;
 
 // A Standard Ebooks cover in the list, fetched only once its card is near the screen.
 const seArt = new Map();

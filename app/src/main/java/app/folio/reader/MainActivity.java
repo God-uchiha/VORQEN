@@ -108,6 +108,8 @@ public class MainActivity extends Activity {
                 books.online(path.substring(7), url.getQueryParameter("u"), url.getQueryParameter("ext"));
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[]{'o', 'k'}));
             }
+            if (path.startsWith("secover/"))
+                return new WebResourceResponse("image/svg+xml", "utf-8", new FileInputStream(SourceCover.get(getCacheDir(), path.substring(8))));
             if (path.startsWith("files/")) {
                 File f = books.file(path.substring(6));
                 if (f == null) return missing();

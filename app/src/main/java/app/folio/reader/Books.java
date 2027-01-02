@@ -67,10 +67,28 @@ class Books {
         if ("https".equals(u.getScheme()) && h != null) {
             String p = u.getPath() == null ? "" : u.getPath();
             if (h.equals("github.com") && p.matches("/God-uchiha/VORQEN/releases/download/shelf(-[0-9]+)?/[^/]+") && !p.contains("..")) return true;
+            if (h.equals("codeload.github.com") && isSource(url)) return true;
             if (h.equals("release-assets.githubusercontent.com") || h.equals("objects.githubusercontent.com")) return true;
         }
         return "https".equals(u.getScheme()) && h != null && (h.equals("gutenberg.org") || h.endsWith(".gutenberg.org")
                 || h.equals("library.oapen.org") || h.equals("assets.openstax.org") || h.equals("archive.org") || h.endsWith(".archive.org"));
+    }
+
+    static boolean isSource(String url) {
+        return url.matches("https://codeload\\.github\\.com/standardebooks/[a-z0-9-]+(_[a-z0-9-]+)+/zip/HEAD");
+    }
+    /** Turns a downloaded source into the book itself, in the same file. */
+    private static void makeBook(File part) throws IOException {
+        File made = new File(part.getPath() + ".epub");
+        try {
+            try (OutputStream out = new FileOutputStream(made)) { SourceEpub.pack(part, out); }
+            if (!made.renameTo(part)) throw new IOException("Could not save the book");
+        } catch (IOException e) {
+            part.delete();
+            throw e;
+        } finally {
+            made.delete();
+        }
     }
 
     private JSONObject entry(String key) {
@@ -98,6 +116,7 @@ class Books {
                 @Override public boolean cancelled() { return false; }
                 @Override public void update(long got, long total) {}
             });
+            if (isSource(url)) makeBook(part);
             if (!looksRight(part, ext) || !part.renameTo(done)) throw new IOException("Not a readable book");
         } finally {
             part.delete();
@@ -191,6 +210,7 @@ class Books {
                     }
                 });
                 if (!complete) return;
+                if (isSource(e.optString("url"))) makeBook(part);
                 String md5 = e.optString("md5");
                 if (!looksRight(part, ext) || (!md5.isEmpty() && !md5.equalsIgnoreCase(Transfer.digest(part, md5.length() == 64 ? "SHA-256" : "MD5")))) {
                     part.delete();

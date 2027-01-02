@@ -175,6 +175,8 @@ with sync_playwright() as p:
     check("offline search uses the phone index", page.evaluate("Catalog.local({q:'moby'}).then(r => r.length > 0)"))
     src = "".join(f.read_text() for f in WWW.parent.parent.rglob("*") if f.suffix in (".js", ".java", ".xml", ".html"))
     check("nothing can leave the app", not any(x in src for x in ("ACTION_VIEW", "window.open", "openUrl", "PreviewActivity")))
+    got = page.evaluate("""(async () => { await Store.put('cache', { id: 'https://api.github.com/repos/God-uchiha/VORQEN/contents/shelf.json?ref=main', at: Date.now(), data: { books: [{ id: 'vq-se-a_b', sha256: 'se-a_b', ext: 'epub', url: 'https://codeload.github.com/standardebooks/a_b/zip/HEAD', title: 'Sourced', cover: 'https://raw.githubusercontent.com/standardebooks/a_b/HEAD/src/epub/images/cover.svg', rights: 'public-domain' }, { id: 'y', ext: 'epub', url: 'https://codeload.github.com/evil/a_b/zip/HEAD', title: 'Bad' }] } }); const l = await Catalog.shelf(); await Store.del?.('cache', 'https://api.github.com/repos/God-uchiha/VORQEN/contents/shelf.json?ref=main'); return JSON.stringify(l.map(b => [b.title, b.cover])) })()""")
+    check("Standard Ebooks links are listed with their covers " + got, got == '[["Sourced","/secover/a_b"]]')
     check("shelf lists only files from our release", page.evaluate("Catalog.shelf().then(b => b.map(x => x.title).join())") == "Owner Book")
     page.evaluate("App.go('home')"); page.wait_for_selector(".spines button")
     check("shelf books sit under their category", page.evaluate("[...document.querySelectorAll('.spines span')].map(s => s.textContent).join() === 'All,Poetry' && document.querySelector('.library h3').textContent === 'All books'"))

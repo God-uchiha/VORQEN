@@ -123,6 +123,8 @@ public class AdminActivity extends Activity {
     private WebResourceResponse serve(Uri url) {
         try {
             String path = url.getPath().substring(1);
+            if (path.startsWith("secover/"))
+                return new WebResourceResponse("image/svg+xml", "utf-8", new FileInputStream(SourceCover.get(getCacheDir(), path.substring(8))));
             if (path.equals("pic")) return picture(url.getQueryParameter("u"));
             if (path.matches("catalog/gutenberg\\.csv")) return new WebResourceResponse("text/csv", "utf-8", new FileInputStream(new File(getFilesDir(), path.substring(8))));
             if (path.startsWith("files/")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(local(path.substring(6))));

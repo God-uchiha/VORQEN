@@ -521,7 +521,7 @@ async function publish(list) {
 // Covers published before were small; Standard Ebooks ones can be made again from their source.
 const sharp = new Set(JSON.parse(localStorage.getItem('vq-sharp2') || '[]'));
 function sharpRemember(ids) { ids.forEach(id => sharp.add(id)); try { localStorage.setItem('vq-sharp2', JSON.stringify([...sharp])); } catch { /* asked again next time */ } }
-const blurred = () => shelf.filter(b => b.publisher === 'Standard Ebooks' && !sharp.has(b.sha256));
+const blurred = () => shelf.filter(b => b.publisher === 'Standard Ebooks' && b.cover?.includes('/covers/') && !sharp.has(b.sha256));
 async function sharpen() {
   const poor = blurred();
   begin('Getting sharp covers…');
@@ -568,7 +568,7 @@ async function remove(books) {
 
 // ---- screens ----
 const field = (obj, key, label, tag = 'input', extra = {}) => h('label', {}, label, h(tag, { value: obj[key] ?? '', oninput: e => { obj[key] = e.target.value; save(); }, ...extra }));
-const head = (b, extra) => h('div', { class: 'head' }, b.cover ? h('img', { src: b.cover, alt: '', loading: 'lazy' }) : h('span', { class: 'blank' }), h('div', {}, h('b', {}, b.title), h('small', { class: 'muted' }, extra)));
+const head = (b, extra) => h('div', { class: 'head' }, b.cover ? h('img', { src: thumb(b.cover), alt: '', loading: 'lazy' }) : h('span', { class: 'blank' }), h('div', {}, h('b', {}, b.title), h('small', { class: 'muted' }, extra)));
 function categories(b) {
   const input = field(b, 'category', 'Categories (the first one is its shelf)'), box = h('div', { class: 'chips' });
   const draw = () => fill(box, known().map(k => h('button', { class: split(b.category).includes(k) ? 'primary' : '', onclick: () => {
